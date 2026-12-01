@@ -36,16 +36,20 @@
     text-decoration: none;
 }
 
-/* ---------- Contenido principal (<main>) ---------- */
+/* ---------- Contenido principal dentro de LayoutCompartido ---------- */
 .nuevo-ticket,
 .mis-tickets,
 .confirmacion-ticket,
 .detalle-ticket {
-    flex: 1;
-    min-width: 0;
-    max-width: var(--ancho-contenido);
-    margin: 0 auto;
-    padding: 24px;
+    width: 100%;
+}
+
+.layout-limite-ancho > .nuevo-ticket,
+.layout-limite-ancho > .mis-tickets,
+.layout-limite-ancho > .confirmacion-ticket,
+.layout-limite-ancho > .detalle-ticket {
+    padding: 0;
+    margin: 0;
 }
 
 /* ---------- Pie ---------- */
@@ -1180,6 +1184,10 @@
 
 .detalle-ticket .tiempo .hito-cerrado::before {
     background: var(--color-success);
+}
+
+.detalle-ticket .tiempo .hito-reabierto::before {
+    background: var(--color-danger);
 }
 
 /* =====================================================================

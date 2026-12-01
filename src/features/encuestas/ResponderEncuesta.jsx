@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import Boton from '../../components/common/Boton';
 import DialogoConfirmacion from '../../components/common/DialogoConfirmacion';
 import { useAuth } from '../../context/AuthContext';
+import { useTickets } from '../../context/TicketsContext';
 import { useEncuestas } from './ContextoEncuestas';
 import EstadoVacio from './EstadoVacio';
 import SelectorPuntaje from './SelectorPuntaje';
@@ -75,6 +76,7 @@ export default function ResponderEncuesta() {
 
 function FormularioEncuesta({ encuesta }) {
   const navigate = useNavigate();
+  const { tickets } = useTickets();
   const { guardarRespuesta, notificar } = useEncuestas();
   const editando = encuesta.estado === 'Respondida';
   const inicial = {
@@ -85,7 +87,7 @@ function FormularioEncuesta({ encuesta }) {
   const [errores, setErrores] = useState({});
   const [confirmarSalida, setConfirmarSalida] = useState(false);
 
-  const ticket = detalleTicketEvaluado(encuesta);
+  const ticket = detalleTicketEvaluado(encuesta, tickets);
   const hayCambios = [...CAMPOS, 'comentario'].some((campo) => respuesta[campo] !== inicial[campo]);
 
   const cambiar = (campo, valor) => {

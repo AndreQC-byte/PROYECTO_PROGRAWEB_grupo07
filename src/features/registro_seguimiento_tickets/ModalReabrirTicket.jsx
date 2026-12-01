@@ -58,9 +58,8 @@ const ModalReabrirTicket = ({ codigo, fechaLimite, onCerrar, onConfirmar }) => {
                     />
 
                     <p className="mr-aviso">
-                        Te llevaremos al formulario de registro con la categoría, la subcategoría
-                        y el ambiente de este ticket ya llenos. Solo falta que escribas el asunto
-                        y la descripción.
+                        El ticket pasará a estado Reabierto conservando su código, historial y
+                        bitácora, y el motivo quedará visible para el equipo técnico.
                     </p>
 
                     <div className="mr-botones">

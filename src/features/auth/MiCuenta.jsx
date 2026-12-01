@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Boton from '../../components/common/Boton';
 import { useAuth } from '../../context/AuthContext';
+import { useTickets } from '../../context/TicketsContext';
 import CampoFormulario from './CampoFormulario';
 import {
   UNIDADES,
@@ -316,8 +317,9 @@ const formatearFecha = (fecha) => {
 };
 
 function ResumenCuenta({ usuario }) {
+  const { tickets } = useTickets();
   const iniciales = `${usuario.nombres?.[0] ?? ''}${usuario.apellidos?.[0] ?? ''}`.toUpperCase();
-  const resumen = usuario.rol === 'Usuario' ? resumenCuenta(usuario.id) : null;
+  const resumen = usuario.rol === 'Usuario' ? resumenCuenta(usuario.id, tickets) : null;
 
   return (
     <aside className="auth-pila">

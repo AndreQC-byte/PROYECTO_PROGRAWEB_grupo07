@@ -3,6 +3,7 @@ import { useAtencion } from './ContextoAtencion';
 import {
   calcularDuraciones,
   calcularTiempoPorEtapa,
+  construirHistorialInicial,
   formatearDuracion,
   formatearFecha,
   formatearFechaCorta,
@@ -18,7 +19,7 @@ const COLOR_HITO = { 'Abierto': 'info', 'Asignado': 'primary', 'En atención': '
 // Vista 5.5: historial de cambios de estado con autor, momento y tiempo en cada etapa
 export default function HistorialCambios() {
   const { id } = useParams();
-  const { tickets, historiales } = useAtencion();
+  const { tickets, historiales, ahora } = useAtencion();
   const ticket = tickets.find((t) => t.id === id);
 
   if (!ticket) {
@@ -31,8 +32,7 @@ export default function HistorialCambios() {
     );
   }
 
-  const ahora = new Date().toISOString();
-  const eventos = historiales[ticket.id];
+  const eventos = historiales[ticket.id] || construirHistorialInicial(ticket);
   const duraciones = calcularDuraciones(eventos, ahora);
   const { etapas, total } = calcularTiempoPorEtapa(eventos, ahora);
   const espera = etapas.find((e) => e.nombre === 'En espera');

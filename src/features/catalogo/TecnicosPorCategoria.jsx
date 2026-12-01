@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import * as servicioCatalogo from './servicioCatalogo';
-import db from '../../data/db.json';
+import { useTickets } from '../../context/TicketsContext';
 
 const TecnicosPorCategoria = () => {
+  const { tickets } = useTickets();
   const [tecnicos, setTecnicos] = useState(() => servicioCatalogo.obtenerTecnicos());
   const [categorias] = useState(() =>
     servicioCatalogo.obtenerCategorias().filter((c) => c.estado === 'Activa')
@@ -18,14 +19,11 @@ const TecnicosPorCategoria = () => {
   const [invEspecialidades, setInvEspecialidades] = useState([]);
   const [errorInvitacion, setErrorInvitacion] = useState('');
 
-  // Tickets para calcular carga actual
-  const tickets = db.tickets || [];
-
   const calcularCarga = (tecnicoId) => {
     return tickets.filter(
       (t) =>
         t.tecnicoAsignadoId === tecnicoId &&
-        ['Abierto', 'En atención', 'En espera'].includes(t.estado)
+        ['Abierto', 'Reabierto', 'En atención', 'En espera'].includes(t.estado)
     ).length;
   };
 
@@ -59,14 +57,14 @@ const TecnicosPorCategoria = () => {
       const tecsHabilitados = tecnicos.filter((tec) =>
         (tec.especialidades || []).includes(cat.id)
       ).length;
-      const ticketsAbiertos = servicioCatalogo.obtenerTicketsAbiertosPorCategoria(cat.id);
+      const ticketsAbiertos = servicioCatalogo.obtenerTicketsAbiertosPorCategoria(cat.id, tickets);
 
       if (tecsHabilitados <= 2 && ticketsAbiertos >= 3) {
         return `${cat.nombre} tiene solo ${tecsHabilitados} técnicos habilitados y ${ticketsAbiertos} tickets abiertos. Considera habilitar un tercero.`;
       }
     }
     return null;
-  }, [categorias, tecnicos]);
+  }, [categorias, tecnicos, tickets]);
 
   const procesarInvitacion = (e) => {
     e.preventDefault();

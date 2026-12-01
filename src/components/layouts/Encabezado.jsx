@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useTickets } from '../../features/registro_seguimiento_tickets/almacenTickets';
+import { useTickets } from '../../context/TicketsContext';
 import { contarTickets } from '../../features/registro_seguimiento_tickets/servicioTickets';
 
 // Tickets en curso del usuario (no cuenta resueltos, cerrados ni cancelados)
@@ -54,14 +54,28 @@ const Encabezado = () => {
     return `${n}${a}`.toUpperCase() || 'U';
   };
 
-  // Texto y badge de estado según el rol (Mockups 1.6, 2.1, 4.1, 4.5)
+  // Contadores reales calculados desde los datos compartidos
+  const colaSinAsignar = tickets.filter(
+    (t) =>
+      (!t.tecnicoAsignadoId || t.tecnicoAsignadoId === 'Sin asignar') &&
+      ['Abierto', 'Reabierto'].includes(t.estado)
+  ).length;
+
+  const asignadosAMi = usuario
+    ? tickets.filter(
+        (t) =>
+          t.tecnicoAsignadoId === usuario.id &&
+          ['Abierto', 'Reabierto', 'En atención', 'En espera'].includes(t.estado)
+      ).length
+    : 0;
+
   const renderBadgeRol = () => {
     if (!usuario) return null;
     if (usuario.rol === 'Supervisor') {
       return (
         <Link to="/supervisor/cola" className="badge-rol-conteo" title="Ver tickets sin asignar en la cola">
           <span>COLA SIN ASIGNAR</span>
-          <span style={{ fontWeight: 700 }}>9</span>
+          <span style={{ fontWeight: 700 }}>{colaSinAsignar}</span>
         </Link>
       );
     }
@@ -69,7 +83,7 @@ const Encabezado = () => {
       return (
         <Link to="/tecnico/bandeja" className="badge-rol-conteo" title="Ver mis tickets asignados">
           <span>ASIGNADOS A MÍ</span>
-          <span style={{ fontWeight: 700 }}>8</span>
+          <span style={{ fontWeight: 700 }}>{asignadosAMi}</span>
         </Link>
       );
     }

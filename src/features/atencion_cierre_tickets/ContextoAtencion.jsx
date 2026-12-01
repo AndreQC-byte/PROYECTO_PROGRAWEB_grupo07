@@ -1,17 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { construirHistorialInicial, obtenerTicketsSemilla } from './servicioAtencion';
+import { useTickets } from '../../context/TicketsContext';
 
 const ContextoAtencion = createContext();
 
-// Estado compartido entre el detalle del ticket y su historial de cambios (HU-5).
-// En la Entrega 1 los cambios viven en memoria; db.json no se modifica.
+// Fachada de atención sobre el contexto único compartido (TicketsContext) para notificaciones y acciones de HU-5.
 export const ProveedorAtencion = ({ children }) => {
   const { usuario } = useAuth();
-  const [tickets, setTickets] = useState(obtenerTicketsSemilla);
-  const [historiales, setHistoriales] = useState(() =>
-    Object.fromEntries(obtenerTicketsSemilla().map((t) => [t.id, construirHistorialInicial(t)]))
-  );
+  const {
+    tickets,
+    historiales,
+    ahora,
+    agregarEntradaBitacora: agregarEntradaCompartida,
+    cambiarEstadoTicket,
+    cerrarTicket: cerrarTicketCompartido,
+  } = useTickets();
   const [notificacion, setNotificacion] = useState(null);
 
   const notificar = useCallback((tipo, mensaje) => setNotificacion({ tipo, mensaje }), []);
@@ -22,40 +25,27 @@ export const ProveedorAtencion = ({ children }) => {
     return () => clearTimeout(temporizador);
   }, [notificacion]);
 
-  const actualizarTicket = (id, cambios) =>
-    setTickets((previos) => previos.map((t) => (t.id === id ? { ...t, ...cambios } : t)));
+  const agregarEntradaBitacora = (id, tipo, mensaje) =>
+    agregarEntradaCompartida(id, usuario?.id, tipo, mensaje);
 
-  const registrarEvento = (id, evento) =>
-    setHistoriales((previos) => ({ ...previos, [id]: [...previos[id], evento] }));
+  const cambiarEstado = (id, nuevoEstado, datos = {}) =>
+    cambiarEstadoTicket(id, usuario?.id, nuevoEstado, datos);
 
-  const agregarEntradaBitacora = (id, tipo, mensaje) => {
-    const entrada = { id: `BIT-${Date.now()}`, autorId: usuario?.id, fecha: new Date().toISOString(), tipo, mensaje };
-    setTickets((previos) => previos.map((t) => (t.id === id ? { ...t, bitacora: [...t.bitacora, entrada] } : t)));
-  };
-
-  const cambiarEstado = (id, nuevoEstado, { motivo = '', fechaRetorno = '' } = {}) => {
-    const retorno = fechaRetorno && `retorno estimado ${fechaRetorno.split('-').reverse().join('/')}`;
-    actualizarTicket(id, { estado: nuevoEstado });
-    registrarEvento(id, {
-      estado: nuevoEstado,
-      fecha: new Date().toISOString(),
-      autorId: usuario?.id,
-      detalle: [motivo, retorno].filter(Boolean).join(' · '),
-    });
-  };
-
-  const cerrarTicket = (id, solucion) => {
-    actualizarTicket(id, { estado: 'Cerrado', solucion });
-    registrarEvento(id, {
-      estado: 'Cerrado',
-      fecha: new Date().toISOString(),
-      autorId: usuario?.id,
-      detalle: 'encuesta enviada al usuario',
-    });
-  };
+  const cerrarTicket = (id, solucion) =>
+    cerrarTicketCompartido(id, usuario?.id, solucion);
 
   return (
-    <ContextoAtencion.Provider value={{ tickets, historiales, notificar, agregarEntradaBitacora, cambiarEstado, cerrarTicket }}>
+    <ContextoAtencion.Provider
+      value={{
+        tickets,
+        historiales,
+        ahora,
+        notificar,
+        agregarEntradaBitacora,
+        cambiarEstado,
+        cerrarTicket,
+      }}
+    >
       {children}
       {notificacion && (
         <div className={`atc-notificacion atc-notificacion-${notificacion.tipo}`} role="status">

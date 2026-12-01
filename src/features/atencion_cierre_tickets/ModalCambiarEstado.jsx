@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import Boton from '../../components/common/Boton';
+import { useTickets } from '../../context/TicketsContext';
+import { diaLima } from '../../context/servicioTicketsCompartido';
 import { DESCRIPCION_ESTADO, ESTADOS_SELECCIONABLES, TRANSICIONES } from './servicioAtencion';
 
 // Vista 5.3: cambio de estado, solo con las transiciones permitidas
 export default function ModalCambiarEstado({ ticket, onGuardar, onCancelar }) {
+  const { ahora } = useTickets();
   const permitidos = TRANSICIONES[ticket.estado] || [];
   const [nuevoEstado, setNuevoEstado] = useState(permitidos[0] || '');
   const [motivo, setMotivo] = useState('');
   const [fechaRetorno, setFechaRetorno] = useState('');
   const [errores, setErrores] = useState({});
 
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = diaLima(ahora);
   const enEspera = nuevoEstado === 'En espera';
 
   const guardar = (e) => {

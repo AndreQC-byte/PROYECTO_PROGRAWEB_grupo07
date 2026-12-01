@@ -1,10 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import * as servicioCatalogo from './servicioCatalogo';
+import { useTickets } from '../../context/TicketsContext';
 import ModalNuevoAmbiente from './ModalNuevoAmbiente';
 
 const FILAS_POR_PAGINA = 10;
 
 const SedesYAmbientes = () => {
+  const { tickets } = useTickets();
   const [ambientes, setAmbientes] = useState(() => servicioCatalogo.obtenerAmbientes());
   const [mostrarModal, setMostrarModal] = useState(false);
   const [notificacion, setNotificacion] = useState(null);
@@ -206,7 +208,8 @@ const SedesYAmbientes = () => {
               {ambientesPaginados.map((amb) => {
                 const ticketsAbiertos = servicioCatalogo.obtenerTicketsAbiertosPorAmbiente(
                   amb.codigo,
-                  amb.id
+                  amb.id,
+                  tickets
                 );
                 return (
                   <tr key={amb.id} className="catalogo-fila-hijo">
