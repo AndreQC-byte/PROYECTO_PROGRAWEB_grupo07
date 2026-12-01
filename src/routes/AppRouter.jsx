@@ -164,39 +164,20 @@ const AppRouter = () => {
         </Route>
 
         {/* ============================================================== */}
-        {/* RUTAS DE USUARIO (HU-3)                                        */}
+        {/* RUTAS DE USUARIO CON LAYOUT COMPARTIDO (HU-3)                  */}
         {/* ============================================================== */}
         <Route
-          path="/mis-tickets"
           element={
             <RutaProtegida rolesPermitidos={['Usuario']}>
-              <MisTickets />
+              <LayoutCompartido />
             </RutaProtegida>
           }
-        />
-        <Route
-          path="/nuevo-ticket"
-          element={
-            <RutaProtegida rolesPermitidos={['Usuario']}>
-              <NuevoTicket />
-            </RutaProtegida>
-          }
-        />
-        <Route
-          path="/nuevo-ticket/registrado" element={
-            <RutaProtegida rolesPermitidos={['Usuario']}>
-              <ConfirmacionTicket />
-            </RutaProtegida>
-          }
-        />
-        <Route
-          path="/mis-tickets/:codigo"
-          element={
-            <RutaProtegida rolesPermitidos={['Usuario']}>
-              <DetalleTicketUsuario />
-            </RutaProtegida>
-          }
-        />
+        >
+          <Route path="/mis-tickets" element={<MisTickets />} />
+          <Route path="/nuevo-ticket" element={<NuevoTicket />} />
+          <Route path="/nuevo-ticket/registrado" element={<ConfirmacionTicket />} />
+          <Route path="/mis-tickets/:codigo" element={<DetalleTicketUsuario />} />
+        </Route>
         {/* HU-6: Encuestas de satisfacción (Usuario con ProveedorEncuestas) */}
         <Route
           element={

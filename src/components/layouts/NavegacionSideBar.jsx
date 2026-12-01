@@ -1,8 +1,17 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useTickets } from '../../context/TicketsContext';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { useTickets } from '../../features/registro_seguimiento_tickets/almacenTickets';
-import { contarTickets, contarEncuestasPendientes, encuestasDeUsuario } from '../../features/registro_seguimiento_tickets/servicioTickets';
+import {
+  contarTickets,
+  contarEncuestasPendientes,
+  encuestasDeUsuario,
+} from '../../features/registro_seguimiento_tickets/servicioTickets';
+import {
+  obtenerSnapshotCatalogo,
+  suscribirCatalogo,
+} from '../../features/catalogo/servicioCatalogo';
+import { obtenerUsuarios } from '../../features/auth/servicioAuth';
 
 const ConteoMisTickets = ({ usuarioId }) => {
   const { tickets } = useTickets();
@@ -10,16 +19,20 @@ const ConteoMisTickets = ({ usuarioId }) => {
   return <span className="nav-badge-conteo">{total}</span>;
 };
 
-// tipo "pendientes": encuestas por responder dentro del plazo. tipo "todas": todas las del usuario.
+// tipo "pendientes": encuestas por responder dentro del plazo. tipo "respondidas": respondidas del usuario.
 const ConteoEncuestas = ({ usuarioId, tipo }) => {
   const { encuestas } = useTickets();
-  const cantidad = tipo === 'pendientes'
-    ? contarEncuestasPendientes(encuestas, usuarioId)
-    : encuestasDeUsuario(encuestas, usuarioId, 'Respondida').length;
+  const cantidad =
+    tipo === 'pendientes'
+      ? contarEncuestasPendientes(encuestas, usuarioId)
+      : encuestasDeUsuario(encuestas, usuarioId, 'Respondida').length;
   return <span className="nav-badge-conteo">{cantidad}</span>;
 };
+
 const NavegacionSidebar = () => {
   const { usuario, cerrarSesion } = useAuth();
+  const { tickets } = useTickets();
+  const catalogo = useSyncExternalStore(suscribirCatalogo, obtenerSnapshotCatalogo);
   const navigate = useNavigate();
 
   if (!usuario) return null;
@@ -29,10 +42,31 @@ const NavegacionSidebar = () => {
     navigate('/login');
   };
 
+  // Contadores calculados desde datos reales para Supervisor
+  const estadosEnCola = ['Abierto', 'Reabierto', 'En atención', 'En espera'];
+  const conteoCola = tickets.filter((t) => estadosEnCola.includes(t.estado)).length;
+  const conteoBandejas = tickets.filter(
+    (t) => t.tecnicoAsignadoId && estadosEnCola.includes(t.estado)
+  ).length;
+  const conteoCategoriasActivas = catalogo.categorias.filter((c) => c.estado === 'Activa').length;
+  const conteoAmbientes = catalogo.ambientes.length;
+  const conteoUsuarios = obtenerUsuarios().length;
+
+  // Contadores calculados desde datos reales para Técnico
+  const ticketsTecnico = tickets.filter((t) => t.tecnicoAsignadoId === usuario.id);
+  const conteoBandejaTecnico = ticketsTecnico.filter((t) =>
+    estadosEnCola.includes(t.estado)
+  ).length;
+  const conteoEnAtencion = ticketsTecnico.filter((t) => t.estado === 'En atención').length;
+  const conteoEnEspera = ticketsTecnico.filter((t) => t.estado === 'En espera').length;
+  const conteoResueltos = ticketsTecnico.filter((t) =>
+    ['Resuelto', 'Cerrado'].includes(t.estado)
+  ).length;
+
   return (
     <aside className="layout-sidebar">
       <div>
-        {/* ROL SUPERVISOR (Mockup 2.1, 4.1, 6.3, 7.1) */}
+        {/* ROL SUPERVISOR */}
         {usuario.rol === 'Supervisor' && (
           <nav>
             <div className="seccion-titulo">SUPERVISIÓN</div>
@@ -45,25 +79,25 @@ const NavegacionSidebar = () => {
               <li>
                 <NavLink to="/supervisor/cola" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Cola de atención</span>
-                  <span className="nav-badge-conteo">24</span>
+                  <span className="nav-badge-conteo">{conteoCola}</span>
                 </NavLink>
               </li>
               <li>
                 <NavLink to="/supervisor/bandejas" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Bandejas de técnicos</span>
-                  <span className="nav-badge-conteo">6</span>
+                  <span className="nav-badge-conteo">{conteoBandejas}</span>
                 </NavLink>
               </li>
               <li>
                 <NavLink to="/catalogo/categorias" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Categorías</span>
-                  <span className="nav-badge-conteo">7</span>
+                  <span className="nav-badge-conteo">{conteoCategoriasActivas}</span>
                 </NavLink>
               </li>
               <li>
                 <NavLink to="/catalogo/ambientes" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Sedes y ambientes</span>
-                  <span className="nav-badge-conteo">48</span>
+                  <span className="nav-badge-conteo">{conteoAmbientes}</span>
                 </NavLink>
               </li>
               <li>
@@ -84,14 +118,14 @@ const NavegacionSidebar = () => {
               <li>
                 <NavLink to="/supervisor/usuarios" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Usuarios</span>
-                  <span className="nav-badge-conteo">15</span>
+                  <span className="nav-badge-conteo">{conteoUsuarios}</span>
                 </NavLink>
               </li>
             </ul>
           </nav>
         )}
 
-        {/* ROL TÉCNICO (Mockup 4.5, 5.1, 5.5) */}
+        {/* ROL TÉCNICO */}
         {usuario.rol === 'Técnico' && (
           <nav>
             <div className="seccion-titulo">ATENCIÓN</div>
@@ -99,32 +133,32 @@ const NavegacionSidebar = () => {
               <li>
                 <NavLink to="/tecnico/bandeja" end className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Mi bandeja</span>
-                  <span className="nav-badge-conteo">8</span>
+                  <span className="nav-badge-conteo">{conteoBandejaTecnico}</span>
                 </NavLink>
               </li>
               <li>
                 <NavLink to="/tecnico/bandeja?estado=En%20atenci%C3%B3n" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>En atención</span>
-                  <span className="nav-badge-conteo">3</span>
+                  <span className="nav-badge-conteo">{conteoEnAtencion}</span>
                 </NavLink>
               </li>
               <li>
                 <NavLink to="/tecnico/bandeja?estado=En%20espera" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>En espera</span>
-                  <span className="nav-badge-conteo">2</span>
+                  <span className="nav-badge-conteo">{conteoEnEspera}</span>
                 </NavLink>
               </li>
               <li>
                 <NavLink to="/tecnico/bandeja?estado=Resuelto" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
-                  <span>Resueltos hoy</span>
-                  <span className="nav-badge-conteo">2</span>
+                  <span>Resueltos</span>
+                  <span className="nav-badge-conteo">{conteoResueltos}</span>
                 </NavLink>
               </li>
             </ul>
           </nav>
         )}
 
-        {/* ROL USUARIO (Mockup 1.6, 3.1, 3.3, 6.1) */}
+        {/* ROL USUARIO */}
         {usuario.rol === 'Usuario' && (
           <nav>
             <div className="seccion-titulo">MIS SERVICIOS</div>
@@ -162,7 +196,7 @@ const NavegacionSidebar = () => {
         )}
       </div>
 
-      {/* SECCIÓN INFERIOR COMÚN (Mockup 1.6, 2.1, 4.1, etc.) */}
+      {/* SECCIÓN INFERIOR COMÚN */}
       <div className="layout-sidebar-inferior">
         <NavLink to="/mi-cuenta" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
           <span>Mi cuenta</span>

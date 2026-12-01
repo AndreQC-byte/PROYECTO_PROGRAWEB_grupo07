@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useTickets } from '../../context/TicketsContext';
 import { useEncuestas } from './ContextoEncuestas';
 import EstadoVacio from './EstadoVacio';
 import {
@@ -16,6 +17,7 @@ import {
 // Vista 6.2: encuestas respondidas por el usuario, pendientes por responder y plazo de edición
 export default function MisEncuestas() {
   const { usuario } = useAuth();
+  const { tickets } = useTickets();
   const { encuestas, ahora } = useEncuestas();
   const { respondidas, pendientes, promedio } = resumenUsuario(encuestas, usuario.id, ahora);
 
@@ -62,7 +64,7 @@ export default function MisEncuestas() {
             </thead>
             <tbody>
               {respondidas.map((encuesta) => {
-                const ticket = detalleTicketEvaluado(encuesta);
+                const ticket = detalleTicketEvaluado(encuesta, tickets);
                 const editable = puedeEditar(encuesta, ahora);
                 return (
                   <tr key={encuesta.id}>

@@ -9,13 +9,14 @@ import ModalCambiarEstado from './ModalCambiarEstado';
 import ModalCerrarTicket from './ModalCerrarTicket';
 import {
   calcularDuraciones,
+  calcularEstadoPlazo,
+  construirHistorialInicial,
   formatearDuracion,
   formatearFecha,
   formatearFechaCorta,
   formatearHora,
   iniciales,
   minutosDeAtencion,
-  minutosParaVencer,
   nombreCompleto,
   nombreCorto,
   obtenerAmbiente,
@@ -29,7 +30,7 @@ import {
 // Vista 5.1 (detalle del ticket para el técnico) y 5.2 (entrada de bitácora)
 export default function DetalleTicket() {
   const { id } = useParams();
-  const { tickets, historiales, notificar, agregarEntradaBitacora, cambiarEstado, cerrarTicket } = useAtencion();
+  const { tickets, historiales, ahora, notificar, agregarEntradaBitacora, cambiarEstado, cerrarTicket } = useAtencion();
   const [modal, setModal] = useState(null); // 'estado' | 'cierre' | null
   const [tipoEntrada, setTipoEntrada] = useState('Nota Interna');
   const [texto, setTexto] = useState('');
@@ -47,14 +48,13 @@ export default function DetalleTicket() {
     );
   }
 
-  const eventos = historiales[ticket.id];
-  const ahora = new Date().toISOString();
+  const eventos = historiales[ticket.id] || construirHistorialInicial(ticket);
   const solicitante = obtenerUsuario(ticket.usuarioId);
   const ambiente = obtenerAmbiente(ticket.ambienteId);
   const categoria = obtenerCategoria(ticket.categoriaId);
   const subcategoria = obtenerSubcategoria(ticket.subcategoriaId);
   const cerrado = ticket.estado === 'Cerrado';
-  const minutosRestantes = minutosParaVencer(ticket, eventos, ahora);
+  const plazo = calcularEstadoPlazo(ticket, eventos, ahora);
   const duraciones = calcularDuraciones(eventos, ahora);
   const actual = duraciones[duraciones.length - 1];
   const esInterna = tipoEntrada === 'Nota Interna';
@@ -101,10 +101,8 @@ export default function DetalleTicket() {
             <EtiquetaPrioridad prioridad={ticket.prioridad} />
             <EtiquetaEstado estado={ticket.estado} />
             {!cerrado && (
-              <span className={minutosRestantes < 0 ? 'atc-plazo atc-plazo-vencido' : 'atc-plazo'}>
-                {minutosRestantes < 0
-                  ? `Vencido hace ${formatearDuracion(-minutosRestantes)}`
-                  : `Vence en ${formatearDuracion(minutosRestantes)}`}
+              <span className={plazo.tipo === 'vencido' ? 'atc-plazo atc-plazo-vencido' : 'atc-plazo'}>
+                {plazo.texto}
               </span>
             )}
           </div>

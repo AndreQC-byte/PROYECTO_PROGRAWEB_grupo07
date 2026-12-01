@@ -1,83 +1,88 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useTickets } from '../../context/TicketsContext';
+import {
+  calcularEstadoPlazo,
+  construirHistorialInicial,
+  diaLima,
+  formatearDuracion,
+  minutosDesde,
+} from '../../context/servicioTicketsCompartido';
 import * as servicioCola from './servicioCola';
-import EtiquetaPrioridad from '../../components/common/EtiquetaPrioridad';
-import EtiquetaEstado from '../../components/common/EtiquetaEstado';
-import db from '../../data/db.json';
+import TablaBandejaTecnico from './TablaBandejaTecnico';
+import TablaAutoasignacion from './TablaAutoasignacion';
+
+const PRIORIDADES_PESO = { Crítica: 1, Alta: 2, Media: 3, Baja: 4 };
 
 const MiBandeja = () => {
   const { usuario } = useAuth();
+  const { tickets, historiales, ahora, autoasignarTicket } = useTickets();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const estadoParam = searchParams.get('estado') || '';
+  const buscarParam = searchParams.get('buscar') || '';
 
-  // Técnico actual (fallback a Julio Paredes si se accede en pruebas sin login específico)
   const tecnicoActualId = usuario?.id || 'USR-002';
-  const nombreTecnico = usuario ? `${usuario.nombres} ${usuario.apellidos}` : 'Julio Paredes Soto';
+  const nombreTecnico = usuario
+    ? `${usuario.nombres} ${usuario.apellidos}`
+    : 'Técnico asignado';
 
-  const [tickets, setTickets] = useState(() => servicioCola.obtenerTickets());
-  const [filtroRapido, setFiltroRapido] = useState(estadoParam ? '' : 'todos'); // 'todos' | 'criticos' | 'fueraPlazo' | 'hoy'
+  const [filtroRapido, setFiltroRapido] = useState(estadoParam ? '' : 'todos');
   const [filtroEstado, setFiltroEstado] = useState(estadoParam);
+  const [prevEstadoParam, setPrevEstadoParam] = useState(estadoParam);
   const [orden, setOrden] = useState('prioridad_plazo');
-
   const [notificacion, setNotificacion] = useState(null);
 
-  const refrescar = () => {
-    setTickets(servicioCola.obtenerTickets());
-  };
+  if (prevEstadoParam !== estadoParam) {
+    setPrevEstadoParam(estadoParam);
+    setFiltroEstado(estadoParam);
+    setFiltroRapido(estadoParam ? '' : 'todos');
+  }
 
   const categorias = useMemo(() => servicioCola.obtenerCategorias(), []);
   const ambientes = useMemo(() => servicioCola.obtenerAmbientes(), []);
-  const usuarios = useMemo(() => db.usuarios || [], []);
+  const usuarios = useMemo(() => servicioCola.obtenerUsuarios(), []);
 
-  // Especialidades del técnico actual
   const especialidadesNombres = useMemo(() => {
     const tecObj = usuarios.find((u) => u.id === tecnicoActualId);
-    const espIds = tecObj?.especialidades || ['CAT-001', 'CAT-004'];
-    return espIds
-      .map((id) => categorias.find((c) => c.id === id)?.nombre)
-      .filter(Boolean)
-      .join(' y ') || 'Audiovisuales y Redes';
+    const espIds = tecObj?.especialidades || [];
+    return (
+      espIds
+        .map((id) => categorias.find((c) => c.id === id)?.nombre)
+        .filter(Boolean)
+        .join(' y ') || 'Sin especialidades'
+    );
   }, [usuarios, categorias, tecnicoActualId]);
 
-  // Tickets asignados al técnico
+  // Tickets asignados al técnico con cálculo unificado de plazo y antigüedad real
   const misTickets = useMemo(() => {
     return tickets
       .filter((t) => t.tecnicoAsignadoId === tecnicoActualId)
-      .map((t, index) => {
+      .map((t) => {
         const usr = usuarios.find((u) => u.id === t.usuarioId);
         const cat = categorias.find((c) => c.id === t.categoriaId);
         const amb = ambientes.find((a) => a.id === t.ambienteId);
-
-        // Plazos simulados según Mockup 4.5
-        const plazosMock = [
-          { texto: 'Vence en 1 h 42 min', tipo: 'ok' },
-          { texto: 'Vencido hace 1 h 50 min', tipo: 'vencido' },
-          { texto: 'Vence en 6 h 50 min', tipo: 'ok' },
-          { texto: 'Atendido a tiempo', tipo: 'ok' },
-          { texto: 'Cerrado el 04/09/2026', tipo: 'ok' },
-          { texto: 'Espera repuesto · retorno 09/09/2026', tipo: 'espera' },
-          { texto: 'Vence en 2 h 30 min', tipo: 'ok' },
-          { texto: 'Espera proveedor · retorno 11/09/2026', tipo: 'espera' },
-        ];
-        const plazo = plazosMock[index % plazosMock.length];
+        const eventos = historiales[t.id] || construirHistorialInicial(t);
+        const plazo = calcularEstadoPlazo(t, eventos, ahora);
+        const antiguedadMinutos = minutosDesde(t.fechaRegistro, ahora);
 
         return {
           ...t,
-          solicitanteNombre: usr ? `${usr.nombres} ${usr.apellidos}` : 'Camila Quispe Ramos',
-          categoriaNombre: cat ? cat.nombre : 'Audiovisuales',
-          ambienteCodigo: amb ? amb.codigo : (t.ambiente || 'A-201'),
+          solicitanteNombre: usr ? `${usr.nombres} ${usr.apellidos}` : 'Usuario desconocido',
+          categoriaNombre: cat ? cat.nombre : 'Sin categoría',
+          ambienteCodigo: amb ? amb.codigo : (t.ambiente || 'Sin ambiente'),
+          plazo,
           plazoTexto: plazo.texto,
           plazoTipo: plazo.tipo,
+          antiguedadMinutos,
         };
       });
-  }, [tickets, tecnicoActualId, usuarios, categorias, ambientes]);
+  }, [tickets, historiales, ahora, tecnicoActualId, usuarios, categorias, ambientes]);
 
-  // Contadores por estado de los asignados
   const contadores = useMemo(() => {
     return {
-      abiertos: misTickets.filter((t) => t.estado === 'Abierto').length,
+      abiertos: misTickets.filter((t) => t.estado === 'Abierto' || t.estado === 'Reabierto').length,
       enAtencion: misTickets.filter((t) => t.estado === 'En atención').length,
       enEspera: misTickets.filter((t) => t.estado === 'En espera').length,
       resueltos: misTickets.filter((t) => ['Resuelto', 'Cerrado'].includes(t.estado)).length,
@@ -86,19 +91,61 @@ const MiBandeja = () => {
     };
   }, [misTickets]);
 
-  // Tickets asignados filtrados
+  // Tickets vencidos ordenados por mayor retraso para la alerta dinámica
+  const ticketsVencidos = useMemo(() => {
+    return misTickets
+      .filter((t) => t.plazoTipo === 'vencido')
+      .sort((a, b) => b.plazo.minutosRetraso - a.plazo.minutosRetraso);
+  }, [misTickets]);
+
   const misTicketsFiltrados = useMemo(() => {
-    return misTickets.filter((t) => {
-      if (filtroEstado && t.estado !== filtroEstado) return false;
+    const q = buscarParam.trim().toLowerCase();
+    const hoy = diaLima(ahora);
+
+    const filtrados = misTickets.filter((t) => {
+      if (
+        q &&
+        !t.id.toLowerCase().includes(q) &&
+        !t.asunto.toLowerCase().includes(q) &&
+        !t.solicitanteNombre.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      if (filtroEstado) {
+        if (filtroEstado === 'Abierto') {
+          if (t.estado !== 'Abierto' && t.estado !== 'Reabierto') return false;
+        } else if (filtroEstado === 'Resuelto') {
+          if (t.estado !== 'Resuelto' && t.estado !== 'Cerrado') return false;
+        } else if (t.estado !== filtroEstado) {
+          return false;
+        }
+      }
       if (filtroRapido === 'criticos' && t.prioridad !== 'Crítica') return false;
       if (filtroRapido === 'fueraPlazo' && t.plazoTipo !== 'vencido') return false;
+      if (filtroRapido === 'hoy' && diaLima(t.fechaRegistro) !== hoy) return false;
       return true;
     });
-  }, [misTickets, filtroEstado, filtroRapido]);
 
-  // Tickets sin asignar en sus especialidades disponibles para autoasignación (Requerimiento HU-4)
+    const ordenados = [...filtrados];
+    if (orden === 'antiguedad') {
+      ordenados.sort((a, b) => b.antiguedadMinutos - a.antiguedadMinutos);
+    } else if (orden === 'codigo') {
+      ordenados.sort((a, b) => b.id.localeCompare(a.id));
+    } else {
+      ordenados.sort((a, b) => {
+        const aTerm = ['Resuelto', 'Cerrado', 'Cancelado'].includes(a.estado) ? 1 : 0;
+        const bTerm = ['Resuelto', 'Cerrado', 'Cancelado'].includes(b.estado) ? 1 : 0;
+        if (aTerm !== bTerm) return aTerm - bTerm;
+        const pesoDiff = (PRIORIDADES_PESO[a.prioridad] || 4) - (PRIORIDADES_PESO[b.prioridad] || 4);
+        if (pesoDiff !== 0) return pesoDiff;
+        return a.plazo.minutosRestantes - b.plazo.minutosRestantes;
+      });
+    }
+    return ordenados;
+  }, [misTickets, buscarParam, filtroEstado, filtroRapido, orden, ahora]);
+
   const ticketsAutoasignables = useMemo(() => {
-    return servicioCola.obtenerTicketsDisponiblesParaTecnico(tecnicoActualId).map((t) => {
+    return servicioCola.obtenerTicketsDisponiblesParaTecnico(tickets, tecnicoActualId).map((t) => {
       const cat = categorias.find((c) => c.id === t.categoriaId);
       const amb = ambientes.find((a) => a.id === t.ambienteId);
       const usr = usuarios.find((u) => u.id === t.usuarioId);
@@ -106,25 +153,24 @@ const MiBandeja = () => {
       return {
         ...t,
         categoriaNombre: cat ? cat.nombre : 'General',
-        ambienteCodigo: amb ? amb.codigo : (t.ambiente || 'A-201'),
+        ambienteCodigo: amb ? amb.codigo : (t.ambiente || 'Sin ambiente'),
         solicitanteNombre: usr ? `${usr.nombres} ${usr.apellidos}` : 'Usuario Ulima',
       };
     });
   }, [tickets, tecnicoActualId, categorias, ambientes, usuarios]);
 
-  // Acción de Autoasignación
   const ejecutarAutoasignacion = (ticket) => {
-    servicioCola.autoasignarTicket(ticket.id, tecnicoActualId);
-    refrescar();
+    autoasignarTicket(ticket.id, tecnicoActualId);
     setNotificacion({
       tipo: 'exito',
       mensaje: `Ticket ${ticket.id} autoasignado correctamente a tu bandeja de atención.`,
     });
   };
 
+  const masAtrasado = ticketsVencidos[0];
+
   return (
     <div className="cola-contenedor">
-      {/* Banner de notificación */}
       {notificacion && (
         <div className={`notificacion-banner notificacion-${notificacion.tipo}`}>
           <span>{notificacion.mensaje}</span>
@@ -139,7 +185,6 @@ const MiBandeja = () => {
         </div>
       )}
 
-      {/* Cabecera (Mockup 4.5) */}
       <div className="cola-cabecera">
         <div className="cola-titulo-seccion">
           <h1>Mi bandeja</h1>
@@ -148,7 +193,6 @@ const MiBandeja = () => {
           </p>
         </div>
 
-        {/* Contadores por estado en cabecera */}
         <div className="cola-resumen-badges">
           <button
             type="button"
@@ -197,7 +241,6 @@ const MiBandeja = () => {
         </div>
       </div>
 
-      {/* Barra de Filtros rápidos (Mockup 4.5) */}
       <div className="cola-filtros-barra" style={{ justifyContent: 'space-between' }}>
         <div className="bandeja-pildoras-filtro">
           <button
@@ -256,155 +299,42 @@ const MiBandeja = () => {
         </div>
       </div>
 
-      {/* Tabla de Tickets de la Bandeja (Mockup 4.5) */}
-      {misTicketsFiltrados.length === 0 ? (
-        <div className="catalogo-vacio-caja">
-          <div className="catalogo-vacio-icono">📥</div>
-          <div className="catalogo-vacio-titulo">Sin tickets asignados</div>
-          <p className="catalogo-vacio-desc">
-            Cuando el supervisor te asigne un ticket o te autoasignes uno disponible de tus categorías, aparecerá aquí.
-          </p>
-        </div>
-      ) : (
-        <table className="cola-tabla">
-          <thead>
-            <tr>
-              <th style={{ width: '14%' }}>CÓDIGO</th>
-              <th style={{ width: '24%' }}>ASUNTO</th>
-              <th style={{ width: '16%' }}>CATEGORÍA</th>
-              <th style={{ width: '8%' }}>AMBIENTE</th>
-              <th style={{ width: '14%' }}>SOLICITANTE</th>
-              <th style={{ width: '8%' }}>PRIORIDAD</th>
-              <th style={{ width: '9%' }}>ESTADO</th>
-              <th style={{ width: '15%' }}>PLAZO</th>
-              <th style={{ width: '10%', textAlign: 'right' }}>ACCIÓN</th>
-            </tr>
-          </thead>
-          <tbody>
-            {misTicketsFiltrados.map((ticket) => {
-              const prioridadClase = ticket.prioridad ? `prioridad-${ticket.prioridad}` : '';
+      <TablaBandejaTecnico
+        tickets={misTicketsFiltrados}
+        onAbrirBitacora={(id) => navigate(`/tecnico/ticket/${id}`)}
+      />
 
-              return (
-                <tr key={ticket.id} className={`cola-fila-ticket ${prioridadClase}`}>
-                  <td>
-                    <span className="cola-codigo-mono">{ticket.id}</span>
-                  </td>
-                  <td style={{ fontWeight: 500 }}>{ticket.asunto}</td>
-                  <td style={{ color: 'var(--color-text-muted)' }}>{ticket.categoriaNombre}</td>
-                  <td style={{ fontWeight: 600 }}>{ticket.ambienteCodigo}</td>
-                  <td className="cola-solicitante-celda">{ticket.solicitanteNombre}</td>
-                  <td>
-                    <EtiquetaPrioridad prioridad={ticket.prioridad} />
-                  </td>
-                  <td>
-                    <EtiquetaEstado estado={ticket.estado} />
-                  </td>
-                  <td>
-                    <span
-                      className={`bandeja-plazo-texto ${
-                        ticket.plazoTipo === 'vencido'
-                          ? 'bandeja-plazo-vencido'
-                          : ticket.plazoTipo === 'espera'
-                          ? 'bandeja-plazo-por-vencer'
-                          : 'bandeja-plazo-ok'
-                      }`}
-                    >
-                      {ticket.plazoTexto}
-                    </span>
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
-                    <button
-                      type="button"
-                      className="btn-secundario"
-                      style={{ padding: '4px 8px', fontSize: '12px' }}
-                      onClick={() => navigate(`/tecnico/ticket/${ticket.id}`)}
-                    >
-                      Abrir bitácora
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-
-      {/* Alerta de ticket retrasado (Mockup 4.5) */}
-      {contadores.fueraPlazo > 0 && (
+      {masAtrasado && (
         <div className="bandeja-alerta-retraso">
           <div>
-            <strong>1 ticket fuera del tiempo esperado: </strong>
-            <span>TCK-2026-00140 lleva 1 h 50 min de retraso. Atiéndelo o cámbialo a En espera con motivo.</span>
+            <strong>
+              {ticketsVencidos.length}{' '}
+              {ticketsVencidos.length === 1
+                ? 'ticket fuera del tiempo esperado'
+                : 'tickets fuera del tiempo esperado'}
+              :{' '}
+            </strong>
+            <span>
+              {masAtrasado.id} lleva {formatearDuracion(masAtrasado.plazo.minutosRetraso)} de retraso.
+              Atiéndelo o cámbialo a En espera con motivo.
+            </span>
           </div>
           <button
             type="button"
             className="btn-destructivo"
             style={{ padding: '4px 10px', fontSize: '12px' }}
-            onClick={() => navigate('/tecnico/ticket/TCK-2026-00140')}
+            onClick={() => navigate(`/tecnico/ticket/${masAtrasado.id}`)}
           >
             Atender ahora
           </button>
         </div>
       )}
 
-      {/* SECCIÓN DE AUTOASIGNACIÓN (Requerimiento HU-4: Autoasignación por parte del técnico sobre los tickets de sus categorías) */}
-      <div className="bandeja-seccion-autoasignar">
-        <div className="bandeja-seccion-autoasignar-cabecera">
-          <div>
-            <h3 style={{ fontSize: '15px', margin: 0, color: 'var(--color-primary)' }}>
-              Disponibles en mis categorías (Autoasignación)
-            </h3>
-            <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-              Tickets sin asignar correspondientes a tus especialidades ({especialidadesNombres}).
-            </span>
-          </div>
-          <span className="badge-conteo">{ticketsAutoasignables.length} disponibles</span>
-        </div>
-
-        {ticketsAutoasignables.length === 0 ? (
-          <div style={{ padding: '20px', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '13px' }}>
-            No hay tickets pendientes de asignar en tus categorías actualmente.
-          </div>
-        ) : (
-          <table className="cola-tabla">
-            <thead>
-              <tr>
-                <th style={{ width: '14%' }}>CÓDIGO</th>
-                <th style={{ width: '30%' }}>ASUNTO</th>
-                <th style={{ width: '18%' }}>CATEGORÍA</th>
-                <th style={{ width: '10%' }}>AMBIENTE</th>
-                <th style={{ width: '10%' }}>PRIORIDAD</th>
-                <th style={{ width: '18%', textAlign: 'right' }}>ACCIÓN</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ticketsAutoasignables.map((ticket) => (
-                <tr key={ticket.id} className="cola-fila-ticket">
-                  <td>
-                    <span className="cola-codigo-mono">{ticket.id}</span>
-                  </td>
-                  <td style={{ fontWeight: 500 }}>{ticket.asunto}</td>
-                  <td>{ticket.categoriaNombre}</td>
-                  <td style={{ fontWeight: 600 }}>{ticket.ambienteCodigo}</td>
-                  <td>
-                    <EtiquetaPrioridad prioridad={ticket.prioridad} />
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
-                    <button
-                      type="button"
-                      className="btn-primario"
-                      style={{ padding: '4px 10px', fontSize: '12px' }}
-                      onClick={() => ejecutarAutoasignacion(ticket)}
-                    >
-                      Autoasignarme
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      <TablaAutoasignacion
+        ticketsDisponibles={ticketsAutoasignables}
+        especialidadesNombres={especialidadesNombres}
+        onAutoasignar={ejecutarAutoasignacion}
+      />
     </div>
   );
 };

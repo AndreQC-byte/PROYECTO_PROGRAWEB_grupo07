@@ -1,4 +1,12 @@
-import { fechaActual, obtenerEncuestasSemilla, resumenUsuario } from '../encuestas/servicioEncuestas';
+import { fechaActual, resumenUsuario } from '../encuestas/servicioEncuestas';
+import {
+  leerEncuestasCompartidas,
+  leerTicketsCompartidos,
+} from '../../context/servicioTicketsCompartido';
+import {
+  obtenerAmbientes as obtenerAmbientesCatalogo,
+  obtenerCategorias as obtenerCategoriasCatalogo,
+} from '../catalogo/servicioCatalogo';
 import db from '../../data/db.json';
 
 const MAX_INTENTOS = 5;
@@ -60,7 +68,10 @@ const formatearHora = (fecha) =>
   fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
 
 // Devuelve el usuario sin la contraseña, para no compartirla con el resto de la app
-const sinContrasena = ({ contrasena, ...resto }) => resto;
+const sinContrasena = ({ contrasena: _contrasena, ...resto }) => resto;
+
+// Lista pública de usuarios (sin contraseñas) para consultas de conteo, filtros y perfiles
+export const obtenerUsuarios = () => usuarios.map(sinContrasena);
 
 // ---------- Mensaje de bienvenida ----------
 const ESTADOS_EN_CURSO = ['Abierto', 'En atención', 'En espera', 'Reabierto'];
@@ -68,15 +79,15 @@ const ESTADOS_EN_CURSO = ['Abierto', 'En atención', 'En espera', 'Reabierto'];
 const plural = (cantidad, singular, plurales) =>
   `${cantidad} ${cantidad === 1 ? singular : plurales}`;
 
-// Texto que se muestra al iniciar sesión, según el rol (solo lee db.json)
+// Texto que se muestra al iniciar sesión, según el rol (lee el almacén compartido)
 const crearMensajeBienvenida = (usuario) => {
   const saludo = `Te damos la bienvenida, ${usuario.nombres.split(' ')[0]}.`;
-  const enCurso = db.tickets.filter((t) => ESTADOS_EN_CURSO.includes(t.estado));
+  const enCurso = leerTicketsCompartidos().filter((t) => ESTADOS_EN_CURSO.includes(t.estado));
 
   if (usuario.rol === 'Usuario') {
     const abiertos = enCurso.filter((t) => t.usuarioId === usuario.id).length;
     const pendientes = resumenUsuario(
-      obtenerEncuestasSemilla(),
+      leerEncuestasCompartidas(),
       usuario.id,
       fechaActual()
     ).pendientes.length;
@@ -238,7 +249,7 @@ const guardarInvitaciones = () => {
 };
 
 export const obtenerCategoriasActivas = () =>
-  db.categorias.filter((c) => c.estado === 'Activa').map(({ id, nombre }) => ({ id, nombre }));
+  obtenerCategoriasCatalogo().filter((c) => c.estado === 'Activa').map(({ id, nombre }) => ({ id, nombre }));
 
 export const obtenerInvitacion = (id) => {
   const invitacion = invitaciones.find((i) => i.id === id);
@@ -377,10 +388,10 @@ export const restablecerContrasena = (token, nuevaContrasena) => {
 
 // ---------- Mi cuenta ----------
 export const obtenerAmbientesHabituales = () =>
-  [...new Set((db.ambientes || []).map((a) => a.codigo))].sort();
+  [...new Set(obtenerAmbientesCatalogo().map((a) => a.codigo))].sort();
 
-export const resumenCuenta = (usuarioId) => {
-  const propios = (db.tickets || []).filter((t) => t.usuarioId === usuarioId);
+export const resumenCuenta = (usuarioId, tickets = leerTicketsCompartidos()) => {
+  const propios = tickets.filter((t) => t.usuarioId === usuarioId);
   return {
     reportados: propios.length,
     abiertos: propios.filter((t) => ESTADOS_EN_CURSO.includes(t.estado)).length,

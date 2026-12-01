@@ -1,6 +1,12 @@
 // Capa de datos y reglas de negocio de la HU-6 (Encuesta de satisfacción).
-// Los componentes visuales no leen db.json: pasan por este módulo (separación por capas).
-import db from '../../data/db.json';
+// Lee los tickets, usuarios, categorías y ambientes desde el almacén compartido.
+import {
+  leerEncuestasCompartidas,
+  leerTicketsCompartidos,
+  obtenerAmbientePorIdCompartido,
+  obtenerCategoriaPorIdCompartida,
+  obtenerUsuarioPorIdCompartido,
+} from '../../context/servicioTicketsCompartido';
 
 const MS_MINUTO = 60 * 1000;
 const MS_DIA = 24 * 60 * MS_MINUTO;
@@ -38,27 +44,26 @@ export const PERIODOS_RAPIDOS = [
   { dias: 90, etiqueta: 'Últimos 90 días' },
 ];
 
-// ---------- Lectura de datos semilla (solo lectura) ----------
+// ---------- Lectura desde el almacén compartido ----------
 
-export const obtenerEncuestasSemilla = () => (db.encuestas || []).map((e) => ({ ...e }));
+export const obtenerEncuestasSemilla = () => leerEncuestasCompartidas();
 
-const obtenerTicket = (id) => db.tickets.find((t) => t.id === id);
-const obtenerUsuario = (id) => db.usuarios.find((u) => u.id === id);
-const obtenerCategoria = (id) => db.categorias.find((c) => c.id === id);
-const obtenerAmbiente = (id) => db.ambientes.find((a) => a.id === id);
+const obtenerTicket = (id, tickets = leerTicketsCompartidos()) =>
+  tickets.find((t) => t.id === id);
 
 // "Julio César" + "Paredes Soto" → "Julio Paredes Soto" (como en los mockups)
-const nombreCorto = (usuario) => (usuario ? `${usuario.nombres.split(' ')[0]} ${usuario.apellidos}` : 'Usuario desconocido');
+const nombreCorto = (usuario) =>
+  usuario ? `${usuario.nombres.split(' ')[0]} ${usuario.apellidos}` : 'Usuario desconocido';
 
 // Datos del ticket que se muestran junto a la encuesta. La fecha de envío de la encuesta es la del cierre del ticket.
-export const detalleTicketEvaluado = (encuesta) => {
-  const ticket = obtenerTicket(encuesta.ticketId);
+export const detalleTicketEvaluado = (encuesta, tickets = leerTicketsCompartidos()) => {
+  const ticket = obtenerTicket(encuesta.ticketId, tickets);
   return {
     codigo: encuesta.ticketId,
     asunto: ticket?.asunto || 'Ticket no disponible',
-    categoria: obtenerCategoria(ticket?.categoriaId)?.nombre || 'Sin categoría',
-    ambiente: obtenerAmbiente(ticket?.ambienteId)?.codigo || 'Sin ambiente',
-    tecnico: nombreCorto(obtenerUsuario(encuesta.tecnicoId)),
+    categoria: obtenerCategoriaPorIdCompartida(ticket?.categoriaId)?.nombre || 'Sin categoría',
+    ambiente: obtenerAmbientePorIdCompartido(ticket?.ambienteId)?.codigo || 'Sin ambiente',
+    tecnico: nombreCorto(obtenerUsuarioPorIdCompartido(encuesta.tecnicoId)),
     fechaCierre: encuesta.fechaEnvio,
     minutosAtencion: ticket ? minutosEntre(ticket.fechaRegistro, encuesta.fechaEnvio) : null,
   };
@@ -119,7 +124,6 @@ export const resumenUsuario = (encuestas, usuarioId, ahora) => {
 
 // ---------- Vista del supervisor (6.3) ----------
 
-// Periodo desde la primera encuesta enviada hasta hoy
 export const periodoCompleto = (encuestas, ahora) => {
   const dias = encuestas.map((e) => diaEnLima(e.fechaEnvio)).sort();
   const hoy = diaEnLima(ahora);
@@ -139,7 +143,6 @@ export const validarPeriodo = ({ desde, hasta }) => {
   return errores;
 };
 
-// Se filtra por la fecha de envío (cierre del ticket) para que la tasa de respuesta sea comparable
 export const filtrarPorPeriodo = (encuestas, { desde, hasta }) =>
   encuestas.filter((e) => {
     const dia = diaEnLima(e.fechaEnvio);
@@ -164,22 +167,25 @@ const agruparPor = (lista, clave) =>
     return { ...grupos, [valor]: [...(grupos[valor] || []), item] };
   }, {});
 
-const categoriaDeEncuesta = (encuesta) => obtenerTicket(encuesta.ticketId)?.categoriaId;
+const categoriaDeEncuesta = (encuesta, tickets = leerTicketsCompartidos()) =>
+  obtenerTicket(encuesta.ticketId, tickets)?.categoriaId;
 
-// Categoría que más se repite en los tickets evaluados del técnico (si no hay, su primera especialidad)
-const categoriaPrincipal = (tecnicoId, encuestas) => {
-  const conteo = agruparPor(encuestas.filter(categoriaDeEncuesta), categoriaDeEncuesta);
+const categoriaPrincipal = (tecnicoId, encuestas, tickets) => {
+  const conteo = agruparPor(encuestas.filter((e) => categoriaDeEncuesta(e, tickets)), (e) =>
+    categoriaDeEncuesta(e, tickets)
+  );
   const [masFrecuente] = Object.entries(conteo).sort((a, b) => b[1].length - a[1].length);
-  const categoriaId = masFrecuente?.[0] || obtenerUsuario(tecnicoId)?.especialidades?.[0];
-  return obtenerCategoria(categoriaId)?.nombre || 'Sin categoría';
+  const categoriaId =
+    masFrecuente?.[0] || obtenerUsuarioPorIdCompartido(tecnicoId)?.especialidades?.[0];
+  return obtenerCategoriaPorIdCompartida(categoriaId)?.nombre || 'Sin categoría';
 };
 
-export const promediosPorTecnico = (encuestas) =>
+export const promediosPorTecnico = (encuestas, tickets = leerTicketsCompartidos()) =>
   Object.entries(agruparPor(soloRespondidas(encuestas), (e) => e.tecnicoId))
     .map(([tecnicoId, lista]) => ({
       tecnicoId,
-      tecnico: nombreCorto(obtenerUsuario(tecnicoId)),
-      categoriaPrincipal: categoriaPrincipal(tecnicoId, lista),
+      tecnico: nombreCorto(obtenerUsuarioPorIdCompartido(tecnicoId)),
+      categoriaPrincipal: categoriaPrincipal(tecnicoId, lista, tickets),
       general: promedio(lista.map((e) => e.puntajeGeneral)),
       aspectos: Object.fromEntries(ASPECTOS.map(({ campo }) => [campo, promedio(lista.map((e) => e[campo]))])),
       encuestas: lista.length,
@@ -189,23 +195,30 @@ export const promediosPorTecnico = (encuestas) =>
 const menorPromedio = (opciones) =>
   opciones.filter((o) => o.promedio !== null).sort((a, b) => a.promedio - b.promedio)[0] || null;
 
-// Hallazgos que se muestran bajo la tabla: categoría y aspecto con el promedio más bajo
-export const hallazgosDelPeriodo = (encuestas) => {
+export const hallazgosDelPeriodo = (encuestas, tickets = leerTicketsCompartidos()) => {
   const respondidas = soloRespondidas(encuestas);
   if (respondidas.length === 0) return null;
-  const porCategoria = agruparPor(respondidas.filter(categoriaDeEncuesta), categoriaDeEncuesta);
+  const porCategoria = agruparPor(
+    respondidas.filter((e) => categoriaDeEncuesta(e, tickets)),
+    (e) => categoriaDeEncuesta(e, tickets)
+  );
   return {
     categoria: menorPromedio(
       Object.entries(porCategoria).map(([id, lista]) => ({
-        nombre: obtenerCategoria(id)?.nombre || 'Sin categoría',
+        nombre: obtenerCategoriaPorIdCompartida(id)?.nombre || 'Sin categoría',
         promedio: promedio(lista.map((e) => e.puntajeGeneral)),
       }))
     ),
-    aspecto: menorPromedio(ASPECTOS.map(({ campo, corto }) => ({ nombre: corto, promedio: promedio(respondidas.map((e) => e[campo])) }))),
+    aspecto: menorPromedio(
+      ASPECTOS.map(({ campo, corto }) => ({
+        nombre: corto,
+        promedio: promedio(respondidas.map((e) => e[campo])),
+      }))
+    ),
   };
 };
 
-export const comentariosRecibidos = (encuestas, valorFiltro) => {
+export const comentariosRecibidos = (encuestas, valorFiltro, tickets = leerTicketsCompartidos()) => {
   const filtro = FILTROS_PUNTAJE.find((f) => f.valor === valorFiltro) || FILTROS_PUNTAJE[0];
   return soloRespondidas(encuestas)
     .filter((e) => e.comentario?.trim() && e.puntajeGeneral >= filtro.min && e.puntajeGeneral <= filtro.max)
@@ -213,14 +226,13 @@ export const comentariosRecibidos = (encuestas, valorFiltro) => {
     .map((e) => ({
       id: e.id,
       puntaje: e.puntajeGeneral,
-      categoria: obtenerCategoria(categoriaDeEncuesta(e))?.nombre || 'Sin categoría',
-      tecnico: nombreCorto(obtenerUsuario(e.tecnicoId)),
+      categoria: obtenerCategoriaPorIdCompartida(categoriaDeEncuesta(e, tickets))?.nombre || 'Sin categoría',
+      tecnico: nombreCorto(obtenerUsuarioPorIdCompartido(e.tecnicoId)),
       fecha: e.fechaRespuesta,
       comentario: e.comentario.trim(),
     }));
 };
 
-// Color del puntaje: rojo hasta 2, ámbar en 3 y verde desde 4
 export const tonoPuntaje = (puntaje) => {
   if (puntaje <= 2) return 'peligro';
   if (puntaje === 3) return 'alerta';
@@ -236,15 +248,12 @@ export const generarCsvSatisfaccion = (filas, periodo) => {
       .map(celdaCsv)
       .join(',')
   );
-  // El BOM inicial permite que Excel muestre bien las tildes
   return '﻿' + [
     celdaCsv(`Periodo: ${formatearDia(periodo.desde)} - ${formatearDia(periodo.hasta)}`),
     encabezado.map(celdaCsv).join(','),
     ...lineas,
   ].join('\r\n');
 };
-
-// ---------- Formato ----------
 
 export const plural = (cantidad, singular, varios) => `${cantidad} ${cantidad === 1 ? singular : varios}`;
 
@@ -253,7 +262,6 @@ export const formatearPromedio = (valor) => (valor === null || valor === undefin
 export const formatearFecha = (iso) =>
   new Date(iso).toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: ZONA_HORARIA });
 
-// "2026-09-07" → "07/09/2026"
 export const formatearDia = (dia) => dia.split('-').reverse().join('/');
 
 export const formatearDuracion = (minutos) => {

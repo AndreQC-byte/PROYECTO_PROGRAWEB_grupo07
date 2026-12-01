@@ -1,20 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { fechaActual, obtenerEncuestasSemilla, puedeEditar, puedeResponder } from './servicioEncuestas';
+import { useTickets } from '../../context/TicketsContext';
+import { fechaActual, puedeEditar, puedeResponder } from './servicioEncuestas';
 
 const ContextoEncuestas = createContext();
 
-// Estado compartido por las vistas de la HU-6 (responder, mis encuestas y satisfacción).
-// En la Entrega 1 las respuestas viven en memoria; db.json no se modifica.
+// Fachada de encuestas sobre el contexto único compartido (TicketsContext) para notificaciones y respuestas de HU-6.
 export const ProveedorEncuestas = ({ children }) => {
-  const [encuestas, setEncuestas] = useState(obtenerEncuestasSemilla);
+  const { encuestas, ahora, actualizarEncuesta } = useTickets();
   const [notificacion, setNotificacion] = useState(null);
-  // Momento de referencia para los plazos; se actualiza cada minuto para no calcular fechas durante el render
-  const [ahora, setAhora] = useState(fechaActual);
-
-  useEffect(() => {
-    const intervalo = setInterval(() => setAhora(fechaActual()), 60 * 1000);
-    return () => clearInterval(intervalo);
-  }, []);
 
   const notificar = useCallback((tipo, mensaje) => setNotificacion({ tipo, mensaje }), []);
 
@@ -28,12 +21,14 @@ export const ProveedorEncuestas = ({ children }) => {
   const guardarRespuesta = (id, respuesta) => {
     const momento = fechaActual();
     const encuesta = encuestas.find((e) => e.id === id);
-    if (!encuesta || !(puedeResponder(encuesta, momento) || puedeEditar(encuesta, momento))) return false;
-    setEncuestas((previas) =>
-      previas.map((e) =>
-        e.id === id ? { ...e, ...respuesta, estado: 'Respondida', fechaRespuesta: e.fechaRespuesta || momento } : e
-      )
-    );
+    if (!encuesta || !(puedeResponder(encuesta, momento) || puedeEditar(encuesta, momento))) {
+      return false;
+    }
+    actualizarEncuesta(id, {
+      ...respuesta,
+      estado: 'Respondida',
+      fechaRespuesta: encuesta.fechaRespuesta || momento,
+    });
     return true;
   };
 
@@ -52,13 +47,7 @@ export const ProveedorEncuestas = ({ children }) => {
 export const useEncuestas = () => {
   const contexto = useContext(ContextoEncuestas);
   if (!contexto) {
-    // Respaldo seguro para evitar pantallas en blanco si el componente se monta fuera del contexto
-    return {
-      encuestas: obtenerEncuestasSemilla(),
-      ahora: fechaActual(),
-      notificar: () => {},
-      guardarRespuesta: () => false,
-    };
+    throw new Error('useEncuestas debe usarse dentro de ProveedorEncuestas');
   }
   return contexto;
 };

@@ -1,9 +1,12 @@
 import db from '../../data/db.json';
+import { leerTicketsCompartidos } from '../../context/servicioTicketsCompartido';
 
 const CLAVE_CATEGORIAS = 'mesaAyuda.catalogo.categorias';
 const CLAVE_SUBCATEGORIAS = 'mesaAyuda.catalogo.subcategorias';
 const CLAVE_AMBIENTES = 'mesaAyuda.catalogo.ambientes';
 const CLAVE_TECNICOS = 'mesaAyuda.catalogo.tecnicos';
+
+const ESTADOS_TICKET_ACTIVOS = ['Abierto', 'Reabierto', 'En atención', 'En espera'];
 
 const leerDeAlmacenamiento = (clave, porDefecto) => {
   try {
@@ -33,6 +36,32 @@ let ambientesMemoria = leerDeAlmacenamiento(CLAVE_AMBIENTES, db.ambientes || [])
 const tecnicosIniciales = (db.usuarios || []).filter((u) => u.rol === 'Técnico');
 let tecnicosMemoria = leerDeAlmacenamiento(CLAVE_TECNICOS, tecnicosIniciales);
 
+// Suscripción ligera para que el sidebar y otras vistas reflejen cambios del catálogo al instante
+const oyentesCatalogo = new Set();
+let snapshotCatalogo = {
+  categorias: categoriasMemoria,
+  subcategorias: subcategoriasMemoria,
+  ambientes: ambientesMemoria,
+  tecnicos: tecnicosMemoria,
+};
+
+const notificarCatalogo = () => {
+  snapshotCatalogo = {
+    categorias: categoriasMemoria,
+    subcategorias: subcategoriasMemoria,
+    ambientes: ambientesMemoria,
+    tecnicos: tecnicosMemoria,
+  };
+  oyentesCatalogo.forEach((fn) => fn());
+};
+
+export const suscribirCatalogo = (fn) => {
+  oyentesCatalogo.add(fn);
+  return () => oyentesCatalogo.delete(fn);
+};
+
+export const obtenerSnapshotCatalogo = () => snapshotCatalogo;
+
 export const obtenerCategorias = () => [...categoriasMemoria];
 
 export const obtenerSubcategorias = () => [...subcategoriasMemoria];
@@ -41,34 +70,25 @@ export const obtenerAmbientes = () => [...ambientesMemoria];
 
 export const obtenerTecnicos = () => [...tecnicosMemoria];
 
-// Contar tickets activos en curso (Abierto, En atención, En espera)
-export const obtenerTicketsAbiertosPorCategoria = (categoriaId) => {
-  const tickets = db.tickets || [];
-  return tickets.filter(
-    (t) =>
-      t.categoriaId === categoriaId &&
-      ['Abierto', 'En atención', 'En espera'].includes(t.estado)
+// Contar tickets activos en curso desde el almacén compartido
+export const obtenerTicketsAbiertosPorCategoria = (categoriaId, tickets = leerTicketsCompartidos()) =>
+  tickets.filter(
+    (t) => t.categoriaId === categoriaId && ESTADOS_TICKET_ACTIVOS.includes(t.estado)
   ).length;
-};
 
-export const obtenerTicketsAbiertosPorSubcategoria = (subcategoriaId) => {
-  const tickets = db.tickets || [];
-  return tickets.filter(
-    (t) =>
-      t.subcategoriaId === subcategoriaId &&
-      ['Abierto', 'En atención', 'En espera'].includes(t.estado)
+export const obtenerTicketsAbiertosPorSubcategoria = (subcategoriaId, tickets = leerTicketsCompartidos()) =>
+  tickets.filter(
+    (t) => t.subcategoriaId === subcategoriaId && ESTADOS_TICKET_ACTIVOS.includes(t.estado)
   ).length;
-};
 
-export const obtenerTicketsAbiertosPorAmbiente = (ambienteCodigo, ambienteId) => {
-  const tickets = db.tickets || [];
-  return tickets.filter((t) => {
+export const obtenerTicketsAbiertosPorAmbiente = (ambienteCodigo, ambienteId, tickets = leerTicketsCompartidos()) =>
+  tickets.filter((t) => {
     const coincideId = ambienteId && t.ambienteId === ambienteId;
-    const coincideCodigo = ambienteCodigo && (t.ambiente === ambienteCodigo || t.ambiente?.includes(ambienteCodigo));
-    const estaActivo = ['Abierto', 'En atención', 'En espera'].includes(t.estado);
+    const coincideCodigo =
+      ambienteCodigo && (t.ambiente === ambienteCodigo || t.ambiente?.includes(ambienteCodigo));
+    const estaActivo = ESTADOS_TICKET_ACTIVOS.includes(t.estado);
     return (coincideId || coincideCodigo) && estaActivo;
   }).length;
-};
 
 // Acciones sobre Categorías
 export const crearCategoria = ({ nombre, prioridadDefecto = 'Media', tiempoEsperadoHoras = 8, descripcion = '', estado = 'Activa' }) => {
@@ -83,6 +103,7 @@ export const crearCategoria = ({ nombre, prioridadDefecto = 'Media', tiempoEsper
   };
   categoriasMemoria = [nueva, ...categoriasMemoria];
   guardarEnAlmacenamiento(CLAVE_CATEGORIAS, categoriasMemoria);
+  notificarCatalogo();
   return nueva;
 };
 
@@ -98,12 +119,14 @@ export const actualizarCategoria = (id, datos) => {
     return cat;
   });
   guardarEnAlmacenamiento(CLAVE_CATEGORIAS, categoriasMemoria);
+  notificarCatalogo();
   return categoriasMemoria.find((c) => c.id === id);
 };
 
 export const cambiarEstadoCategoria = (id, nuevoEstado) => {
   categoriasMemoria = categoriasMemoria.map((cat) => (cat.id === id ? { ...cat, estado: nuevoEstado } : cat));
   guardarEnAlmacenamiento(CLAVE_CATEGORIAS, categoriasMemoria);
+  notificarCatalogo();
   return categoriasMemoria.find((c) => c.id === id);
 };
 
@@ -128,6 +151,7 @@ export const crearSubcategoria = ({
   };
   subcategoriasMemoria = [...subcategoriasMemoria, nueva];
   guardarEnAlmacenamiento(CLAVE_SUBCATEGORIAS, subcategoriasMemoria);
+  notificarCatalogo();
   return nueva;
 };
 
@@ -143,12 +167,14 @@ export const actualizarSubcategoria = (id, datos) => {
     return sub;
   });
   guardarEnAlmacenamiento(CLAVE_SUBCATEGORIAS, subcategoriasMemoria);
+  notificarCatalogo();
   return subcategoriasMemoria.find((s) => s.id === id);
 };
 
 export const cambiarEstadoSubcategoria = (id, nuevoEstado) => {
   subcategoriasMemoria = subcategoriasMemoria.map((sub) => (sub.id === id ? { ...sub, estado: nuevoEstado } : sub));
   guardarEnAlmacenamiento(CLAVE_SUBCATEGORIAS, subcategoriasMemoria);
+  notificarCatalogo();
   return subcategoriasMemoria.find((s) => s.id === id);
 };
 
@@ -166,6 +192,7 @@ export const crearAmbiente = ({ codigo, tipo = 'Aula', pabellon = 'A', piso = 1,
   };
   ambientesMemoria = [nuevo, ...ambientesMemoria];
   guardarEnAlmacenamiento(CLAVE_AMBIENTES, ambientesMemoria);
+  notificarCatalogo();
   return nuevo;
 };
 
@@ -173,6 +200,7 @@ export const crearAmbiente = ({ codigo, tipo = 'Aula', pabellon = 'A', piso = 1,
 export const actualizarMatrizTecnicos = (nuevosTecnicos) => {
   tecnicosMemoria = [...nuevosTecnicos];
   guardarEnAlmacenamiento(CLAVE_TECNICOS, tecnicosMemoria);
+  notificarCatalogo();
   return tecnicosMemoria;
 };
 
@@ -191,6 +219,7 @@ export const invitarTecnico = ({ nombres, apellidos, correo, especialidades = []
   };
   tecnicosMemoria = [...tecnicosMemoria, nuevoTecnico];
   guardarEnAlmacenamiento(CLAVE_TECNICOS, tecnicosMemoria);
+  notificarCatalogo();
   return nuevoTecnico;
 };
 

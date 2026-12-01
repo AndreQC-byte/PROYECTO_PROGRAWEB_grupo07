@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Boton from '../../components/common/Boton';
+import { useTickets } from '../../context/TicketsContext';
 import { useEncuestas } from './ContextoEncuestas';
 import EstadoVacio from './EstadoVacio';
 import {
@@ -34,6 +35,7 @@ const descargarArchivo = (nombre, contenido) => {
 
 // Vista 6.3: promedios de satisfacción por técnico y comentarios recibidos en un periodo
 export default function SatisfaccionSupervisor() {
+  const { tickets } = useTickets();
   const { encuestas, ahora, notificar } = useEncuestas();
   const [periodo, setPeriodo] = useState(() => periodoCompleto(encuestas, ahora));
   const [menuAbierto, setMenuAbierto] = useState(false);
@@ -43,10 +45,10 @@ export default function SatisfaccionSupervisor() {
 
   const enPeriodo = filtrarPorPeriodo(encuestas, periodo);
   const resumen = resumenSatisfaccion(enPeriodo);
-  const filas = promediosPorTecnico(enPeriodo);
-  const hallazgos = hallazgosDelPeriodo(enPeriodo);
-  const comentarios = comentariosRecibidos(enPeriodo, filtroPuntaje);
-  const totalComentarios = comentariosRecibidos(enPeriodo, 'todos').length;
+  const filas = promediosPorTecnico(enPeriodo, tickets);
+  const hallazgos = hallazgosDelPeriodo(enPeriodo, tickets);
+  const comentarios = comentariosRecibidos(enPeriodo, filtroPuntaje, tickets);
+  const totalComentarios = comentariosRecibidos(enPeriodo, 'todos', tickets).length;
   const hoy = diaEnLima(ahora);
 
   const abrirMenu = () => {
