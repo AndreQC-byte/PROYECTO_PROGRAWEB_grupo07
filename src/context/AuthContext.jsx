@@ -1,62 +1,83 @@
-import { createContext, useState, useContext } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import * as servicioAuth from '../features/auth/servicioAuth';
+import { borrarToken, guardarToken, obtenerToken } from '../services/api';
 
 const AuthContext = createContext();
 
-const CLAVE_SESION = 'mesaAyuda.sesion';
-
-// Solo se guarda el id del usuario. Con "Recordarme" va a localStorage (dura al cerrar
-// el navegador); sin "Recordarme" va a sessionStorage (dura hasta cerrar la pestaña).
-const leerSesionGuardada = () => {
-  try {
-    const id = localStorage.getItem(CLAVE_SESION) || sessionStorage.getItem(CLAVE_SESION);
-    return id ? servicioAuth.obtenerUsuarioPorId(id) : null;
-  } catch {
-    return null;
-  }
-};
-
-const guardarSesion = (id, recordar) => {
-  try {
-    (recordar ? localStorage : sessionStorage).setItem(CLAVE_SESION, id);
-  } catch {
-    // Sin almacenamiento disponible: la sesión dura hasta recargar la página
-  }
-};
-
-const borrarSesion = () => {
-  try {
-    localStorage.removeItem(CLAVE_SESION);
-    sessionStorage.removeItem(CLAVE_SESION);
-  } catch {
-    // Nada que borrar
-  }
-};
-
 export const AuthProvider = ({ children }) => {
-  const [usuario, setUsuario] = useState(leerSesionGuardada);
+  const [usuario, setUsuario] = useState(null);
+  const [cargandoSesion, setCargandoSesion] = useState(Boolean(obtenerToken()));
 
-  // Devuelve el resultado del servicio: { ok, usuario } o { ok: false, tipo, mensaje }
-  const iniciarSesion = (correo, contrasena, recordar = false) => {
-    const resultado = servicioAuth.iniciarSesion(correo, contrasena);
+  // Al iniciar la app, si hay token guardado, obtiene el perfil real desde PostgreSQL vía API
+  useEffect(() => {
+    const token = obtenerToken();
+    if (!token) {
+      setCargandoSesion(false);
+      return;
+    }
+
+    let activo = true;
+    servicioAuth
+      .obtenerPerfilApi()
+      .then((res) => {
+        if (activo && res?.data) {
+          setUsuario(res.data);
+        }
+      })
+      .catch(() => {
+        if (activo) {
+          borrarToken();
+          setUsuario(null);
+        }
+      })
+      .finally(() => {
+        if (activo) setCargandoSesion(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, []);
+
+  const iniciarSesion = useCallback(async (correo, contrasena, recordar = false) => {
+    const resultado = await servicioAuth.iniciarSesionApi(correo, contrasena);
     if (resultado.ok) {
-      guardarSesion(resultado.usuario.id, recordar);
+      guardarToken(resultado.token, recordar);
       setUsuario(resultado.usuario);
     }
     return resultado;
-  };
+  }, []);
 
-  const cerrarSesion = () => {
-    borrarSesion();
+  const establecerSesion = useCallback((token, usuarioObj, recordar = false) => {
+    guardarToken(token, recordar);
+    setUsuario(servicioAuth.normalizarUsuario(usuarioObj));
+  }, []);
+
+  const cerrarSesion = useCallback(() => {
+    borrarToken();
     setUsuario(null);
-  };
+  }, []);
 
-  const refrescarUsuario = () => {
-  setUsuario((actual) => (actual ? servicioAuth.obtenerUsuarioPorId(actual.id) : actual));
-  };
+  const refrescarUsuario = useCallback(async () => {
+    try {
+      const res = await servicioAuth.obtenerPerfilApi();
+      if (res?.data) setUsuario(res.data);
+    } catch {
+      // Mantiene el usuario actual si falla la red
+    }
+  }, []);
 
   return (
-    <AuthContext.Provider value={{ usuario, iniciarSesion, cerrarSesion, refrescarUsuario }}>
+    <AuthContext.Provider
+      value={{
+        usuario,
+        cargandoSesion,
+        iniciarSesion,
+        establecerSesion,
+        cerrarSesion,
+        refrescarUsuario,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

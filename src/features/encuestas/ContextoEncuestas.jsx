@@ -6,7 +6,7 @@ const ContextoEncuestas = createContext();
 
 // Fachada de encuestas sobre el contexto único compartido (TicketsContext) para notificaciones y respuestas de HU-6.
 export const ProveedorEncuestas = ({ children }) => {
-  const { encuestas, ahora, actualizarEncuesta } = useTickets();
+  const { encuestas, ahora, guardarEncuesta } = useTickets();
   const [notificacion, setNotificacion] = useState(null);
 
   const notificar = useCallback((tipo, mensaje) => setNotificacion({ tipo, mensaje }), []);
@@ -17,19 +17,26 @@ export const ProveedorEncuestas = ({ children }) => {
     return () => clearTimeout(temporizador);
   }, [notificacion]);
 
-  // Guarda la primera respuesta o una edición dentro del plazo. Devuelve false si el plazo ya venció.
-  const guardarRespuesta = (id, respuesta) => {
+  // Guarda la primera respuesta (POST /api/encuestas) o una edición (PUT /api/encuestas/:id) dentro del plazo.
+  const guardarRespuesta = async (encuesta, respuesta) => {
     const momento = fechaActual();
-    const encuesta = encuestas.find((e) => e.id === id);
     if (!encuesta || !(puedeResponder(encuesta, momento) || puedeEditar(encuesta, momento))) {
-      return false;
+      return { ok: false, mensaje: 'El plazo de la encuesta ya venció.' };
     }
-    actualizarEncuesta(id, {
-      ...respuesta,
-      estado: 'Respondida',
-      fechaRespuesta: encuesta.fechaRespuesta || momento,
-    });
-    return true;
+    try {
+      await guardarEncuesta({
+        id: encuesta.id,
+        ticketId: encuesta.ticketId,
+        calificacion: respuesta.puntajeGeneral,
+        comentario: respuesta.comentario,
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        mensaje: error.message || 'No se pudo guardar la encuesta. Intenta nuevamente.',
+      };
+    }
   };
 
   return (

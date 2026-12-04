@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useAtencion } from './ContextoAtencion';
 import {
   calcularDuraciones,
@@ -10,17 +11,15 @@ import {
   minutosDeAtencion,
   nombreCompleto,
   nombreCorto,
-  obtenerAmbiente,
-  obtenerUsuario,
 } from './servicioAtencion';
 
 const COLOR_HITO = { 'Abierto': 'info', 'Asignado': 'primary', 'En atención': 'warning', 'En espera': 'muted', 'Resuelto': 'success', 'Cerrado': 'success', 'Reabierto': 'danger' };
 
-// Vista 5.5: historial de cambios de estado con autor, momento y tiempo en cada etapa
 export default function HistorialCambios() {
   const { id } = useParams();
-  const { tickets, historiales, ahora } = useAtencion();
-  const ticket = tickets.find((t) => t.id === id);
+  const { ambientes } = useCatalogo();
+  const { tickets, historiales, usuariosPorId, ahora } = useAtencion();
+  const ticket = tickets.find((t) => String(t.id) === String(id) || t.codigo === id);
 
   if (!ticket) {
     return (
@@ -32,11 +31,12 @@ export default function HistorialCambios() {
     );
   }
 
+  const codigoVisible = ticket.codigo || ticket.id;
   const eventos = historiales[ticket.id] || construirHistorialInicial(ticket);
   const duraciones = calcularDuraciones(eventos, ahora);
   const { etapas, total } = calcularTiempoPorEtapa(eventos, ahora);
   const espera = etapas.find((e) => e.nombre === 'En espera');
-  const ambiente = obtenerAmbiente(ticket.ambienteId);
+  const ambiente = ticket.ambiente || ambientes.find((a) => String(a.id) === String(ticket.ambienteId));
   const cierre = eventos.find((e) => e.estado === 'Cerrado');
 
   const meta = [
@@ -49,7 +49,7 @@ export default function HistorialCambios() {
   return (
     <>
       <p className="atc-ruta">
-        <Link to="/tecnico/bandeja">Mi bandeja</Link> · <Link to={`/tecnico/ticket/${ticket.id}`} className="atc-codigo">{ticket.id}</Link> · Historial de cambios
+        <Link to="/tecnico/bandeja">Mi bandeja</Link> · <Link to={`/tecnico/ticket/${ticket.id}`} className="atc-codigo">{codigoVisible}</Link> · Historial de cambios
       </p>
       <h1 className="atc-titulo">Historial de cambios</h1>
       <p className="atc-auxiliar atc-muted atc-meta">{meta}</p>
@@ -58,8 +58,11 @@ export default function HistorialCambios() {
         <section className="atc-tarjeta">
           <ul className="atc-linea-tiempo">
             {duraciones.map((evento, i) => {
-              const autor = obtenerUsuario(evento.autorId);
-              const asignado = evento.estado === 'Asignado' ? obtenerUsuario(ticket.tecnicoAsignadoId) : null;
+              const autor = evento.autor || usuariosPorId[String(evento.autorId)];
+              const asignado =
+                evento.estado === 'Asignado'
+                  ? ticket.tecnico || usuariosPorId[String(ticket.tecnicoAsignadoId)]
+                  : null;
               return (
                 <li key={i} className={`atc-hito atc-hito-${COLOR_HITO[evento.estado] || 'muted'}`}>
                   <strong>{evento.estado}{asignado && ` a ${nombreCorto(asignado)}`}</strong>

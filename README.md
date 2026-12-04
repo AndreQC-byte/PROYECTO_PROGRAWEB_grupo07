@@ -1,6 +1,6 @@
 # Mesa de Ayuda de Servicios del Campus · Universidad de Lima
 
-Aplicación web desarrollada en **React (JSX + Vite)** para la gestión integral de incidencias y servicios de infraestructura en el campus universitario.
+Aplicación web desarrollada en **React (JSX + Vite)** para la gestión integral de incidencias y servicios de infraestructura en el campus universitario, conectada al backend REST (Node.js + Express + Sequelize + PostgreSQL).
 
 ## Integrantes — Grupo 7 (Sección 652 · 2026-2)
 
@@ -15,6 +15,7 @@ Aplicación web desarrollada en **React (JSX + Vite)** para la gestión integral
 
 - Node.js 20 o superior
 - npm 10 o superior
+- API backend ejecutándose en `http://localhost:3000` (o la URL pública desplegada en Vercel configurada en `src/services/api.js`)
 
 ## Instalación y ejecución
 
@@ -29,12 +30,16 @@ Aplicación web desarrollada en **React (JSX + Vite)** para la gestión integral
    npm install
    ```
 
-3. Levantar el servidor de desarrollo:
+3. Verificar la constante `URI` en la primera línea de `src/services/api.js`:
+   - En desarrollo local: `export const URI = 'http://localhost:3000/api';`
+   - En producción (Vercel): reemplazar `URI` por la URL pública del API desplegado (ej. `https://tu-api.vercel.app/api`), hacer commit/push y desplegar en Vercel (no se requieren variables de entorno en el frontend).
+
+4. Levantar el servidor de desarrollo (puerto `5173`):
    ```bash
    npm run dev
    ```
 
-4. Abrir en el navegador la URL indicada por Vite (por defecto `http://localhost:5173`).
+5. Abrir en el navegador `http://localhost:5173`.
 
 ### Otros comandos útiles
 
@@ -42,19 +47,9 @@ Aplicación web desarrollada en **React (JSX + Vite)** para la gestión integral
 - Verificar reglas de código (Oxlint): `npm run lint`
 - Previsualizar compilación: `npm run preview`
 
-## Usuarios de prueba
+## Conexión con el Backend (API REST)
 
-Los datos semilla iniciales provienen de `src/data/db.json` y se persisten automáticamente en `localStorage`:
-
-| Rol | Correo institucional | Contraseña |
-| --- | --- | --- |
-| **Usuario (Comunidad)** | `camila.quispe@aloe.ulima.edu.pe` | `camila123` |
-| **Usuario (Comunidad)** | `renzo.salazar@aloe.ulima.edu.pe` | `Ulima2026` |
-| **Usuario (Comunidad)** | `milagros.ccahuana@aloe.ulima.edu.pe` | `Ulima2026` |
-| **Técnico (Audiovisuales / Eléctrico)** | `jparedes@ulima.edu.pe` | `julio123` |
-| **Técnico (Eléctrico)** | `izegarra@ulima.edu.pe` | `Ulima2026` |
-| **Técnico (Redes)** | `snolasco@ulima.edu.pe` | `Ulima2026` |
-| **Supervisor** | `lmendoza@ulima.edu.pe` | `lucia123` |
+Toda la persistencia de negocio (usuarios, catálogo de servicios, tickets, bitácora y encuestas) se consume dinámicamente desde la API REST usando `fetch` y `Promise` / `async-await` a través de `src/services/api.js`. El almacenamiento del navegador solo guarda el token de sesión (`mesaAyuda.token`).
 
 ## Estructura principal del proyecto
 
@@ -64,9 +59,9 @@ src/
 │   ├── common/      # Boton, DialogoConfirmacion, EtiquetaEstado, EtiquetaPrioridad
 │   ├── layouts/     # LayoutCompartido, Encabezado, NavegacionSideBar
 │   └── ticket/      # Bitacora
-├── context/         # AuthContext y TicketsContext (estado global y persistencia en localStorage)
-├── data/            # db.json (contrato de datos y datos semilla)
+├── context/         # AuthContext, CatalogoContext y TicketsContext (estado global sincronizado con la API)
 ├── features/        # Módulos aislados por historia de usuario (auth, catalogo, registro, cola, atencion, encuestas)
 ├── routes/          # AppRouter con rutas protegidas por rol
+├── services/        # api.js (cliente HTTP centralizado con Bearer token y manejo de errores)
 └── styles/          # theme.css, globals.css y hojas por módulo
 ```

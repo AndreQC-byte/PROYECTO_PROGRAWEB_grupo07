@@ -6,6 +6,7 @@ import EtiquetaEstado from "../../components/common/EtiquetaEstado";
 import TicketCerradoEncuesta from "./TicketCerradoEncuesta";
 import ModalCancelarTicket from "./ModalCancelarTicket";
 import { useAuth } from "../../context/AuthContext";
+import { useCatalogo } from "../../context/CatalogoContext";
 import { useTickets } from "../../context/TicketsContext";
 import {
     ESTADOS_TERMINADOS,
@@ -18,47 +19,62 @@ import {
     formatearFechaHora,
     puedeCancelar,
 } from "./servicioTickets";
-import {
-    iniciales,
-    nombreCorto,
-    obtenerAmbiente,
-    obtenerCategoria,
-    obtenerSubcategoria,
-    obtenerUsuario,
-} from "../atencion_cierre_tickets/servicioAtencion";
+import { iniciales, nombreCorto } from "../atencion_cierre_tickets/servicioAtencion";
 
 function DetalleTicketUsuario() {
     const { codigo } = useParams();
     const navigate = useNavigate();
     const { usuario } = useAuth();
+    const { categorias, subcategorias, ambientes } = useCatalogo();
     const {
         tickets,
         historiales,
         encuestas,
+        usuariosPorId,
+        cargando,
         ahora,
         agregarComentario,
         cancelarTicket,
         reabrirTicket,
     } = useTickets();
 
-    const ticket = tickets.find((t) => t.id === codigo && t.usuarioId === usuario?.id);
+    const ticket = tickets.find(
+        (t) =>
+            (t.codigo === codigo || String(t.id) === String(codigo)) &&
+            String(t.usuarioId) === String(usuario?.id)
+    );
 
     const [comentario, setComentario] = useState("");
     const [mostrarCancelar, setMostrarCancelar] = useState(false);
     const [notificacion, setNotificacion] = useState(null);
+    const [enviando, setEnviando] = useState(false);
     const comentarioRef = useRef(null);
+
+    if (cargando) {
+        return (
+            <div className="detalle-ticket">
+                <div className="sin-ticket">
+                    <p>Cargando detalle del ticket...</p>
+                </div>
+            </div>
+        );
+    }
 
     const cancelado = ticket?.estado === "Cancelado";
     const cerrado = ticket?.estado === "Cerrado" || cancelado;
     const terminado = ticket ? ESTADOS_TERMINADOS.includes(ticket.estado) : false;
-    const tecnico = ticket ? obtenerUsuario(ticket.tecnicoAsignadoId) : null;
-    const hitos = ticket ? construirLineaTiempo(ticket, encuestas, historiales) : [];
-    const cierre = ticket && terminado ? datosCierre(ticket, encuestas) : null;
+    const tecnico = ticket ? ticket.tecnico || usuariosPorId[String(ticket.tecnicoAsignadoId)] : null;
+    const categoria = ticket ? ticket.categoria || categorias.find((c) => String(c.id) === String(ticket.categoriaId)) : null;
+    const subcategoria = ticket ? ticket.subcategoria || subcategorias.find((s) => String(s.id) === String(ticket.subcategoriaId)) : null;
+    const ambiente = ticket ? ticket.ambiente || ambientes.find((a) => String(a.id) === String(ticket.ambienteId)) : null;
+    const hitos = ticket ? construirLineaTiempo(ticket, encuestas, historiales, usuariosPorId) : [];
+    const cierre = ticket && terminado ? datosCierre(ticket, encuestas, usuariosPorId) : null;
     const encuestaPendiente = ticket ? Boolean(encuestaPendienteDe(ticket, encuestas)) : false;
+    const ticketCodigo = ticket ? ticket.codigo || ticket.id : codigo;
 
     const mensajes = ticket
         ? [
-            { autorId: ticket.usuarioId, fecha: ticket.fechaRegistro, mensaje: ticket.descripcion, evidencia: ticket.evidencia },
+            { autorId: ticket.usuarioId, autor: ticket.creador, fecha: ticket.fechaRegistro, mensaje: ticket.descripcion, evidencia: ticket.evidencia },
             ...[...comentariosPublicos(ticket)].sort((a, b) => new Date(a.fecha) - new Date(b.fecha)),
         ]
         : [];
@@ -68,34 +84,55 @@ function DetalleTicketUsuario() {
         comentarioRef.current?.focus();
     }
 
-    function enviarComentario(e) {
+    async function enviarComentario(e) {
         e.preventDefault();
         const texto = comentario.trim();
-        if (!texto) return;
+        if (!texto || enviando) return;
 
-        agregarComentario(ticket.id, usuario.id, texto);
-        setComentario("");
-        setNotificacion({ tipo: "exito", texto: "Comentario agregado a la bitácora del ticket." });
-    }
-
-    function confirmarCancelacion() {
-        const ok = cancelarTicket(ticket.id, usuario.id);
-        setMostrarCancelar(false);
-        if (ok) {
-            setNotificacion({ tipo: "advertencia", texto: `El ticket ${ticket.id} fue cancelado.` });
+        setEnviando(true);
+        try {
+            await agregarComentario(ticket.id, usuario.id, texto);
+            setComentario("");
+            setNotificacion({ tipo: "exito", texto: "Comentario agregado a la bitácora del ticket." });
+        } catch (error) {
+            setNotificacion({ tipo: "error", texto: error.message || "No se pudo guardar el comentario." });
+        } finally {
+            setEnviando(false);
         }
     }
 
-    // Reabre el mismo ticket con su motivo en estado Reabierto
-    function reabrir(motivo) {
-        const resultado = reabrirTicket(ticket.id, usuario.id, motivo);
-        if (resultado.ok) {
-            setNotificacion({
-                tipo: "exito",
-                texto: `El ticket ${ticket.id} pasó a estado Reabierto con el motivo registrado.`,
-            });
-        } else {
-            setNotificacion({ tipo: "error", texto: resultado.mensaje });
+    async function confirmarCancelacion() {
+        if (enviando) return;
+        setEnviando(true);
+        try {
+            const ok = await cancelarTicket(ticket.id, usuario.id);
+            setMostrarCancelar(false);
+            if (ok) {
+                setNotificacion({ tipo: "advertencia", texto: `El ticket ${ticketCodigo} fue cancelado.` });
+            }
+        } catch (error) {
+            setMostrarCancelar(false);
+            setNotificacion({ tipo: "error", texto: error.message || "No se pudo cancelar el ticket." });
+        } finally {
+            setEnviando(false);
+        }
+    }
+
+    async function reabrir(motivo) {
+        if (enviando) return;
+        setEnviando(true);
+        try {
+            const resultado = await reabrirTicket(ticket.id, usuario.id, motivo);
+            if (resultado.ok) {
+                setNotificacion({
+                    tipo: "exito",
+                    texto: `El ticket ${ticketCodigo} pasó a estado Reabierto con el motivo registrado.`,
+                });
+            } else {
+                setNotificacion({ tipo: "error", texto: resultado.mensaje });
+            }
+        } finally {
+            setEnviando(false);
         }
     }
 
@@ -126,12 +163,12 @@ function DetalleTicketUsuario() {
                     )}
 
                     <p id="ticketselecc">
-                        <Link to="/mis-tickets">Mis tickets</Link> - {ticket.id}
+                        <Link to="/mis-tickets">Mis tickets</Link> - {ticketCodigo}
                     </p>
 
                     <div className="contenido">
                         <div className="codigoestado">
-                            <h1 id="codigo">{ticket.id}</h1>
+                            <h1 id="codigo">{ticketCodigo}</h1>
                             <EtiquetaPrioridad prioridad={ticket.prioridad} />
                             <EtiquetaEstado estado={ticket.estado} />
                         </div>
@@ -142,6 +179,7 @@ function DetalleTicketUsuario() {
                                         type="button"
                                         className="btn-secundario"
                                         onClick={() => setMostrarCancelar(true)}
+                                        disabled={enviando}
                                     >
                                         Cancelar ticket
                                     </button>
@@ -161,7 +199,7 @@ function DetalleTicketUsuario() {
 
                     {terminado && cierre && (
                         <TicketCerradoEncuesta
-                            codigo={ticket.id}
+                            codigo={ticketCodigo}
                             estado={ticket.estado}
                             fechaResolucion={formatearFechaHora(cierre.fechaResolucion)}
                             resueltoPor={cierre.resueltoPor}
@@ -179,7 +217,7 @@ function DetalleTicketUsuario() {
                             <h3>Bitácora de la atención</h3>
 
                             {mensajes.map((m, i) => {
-                                const autor = obtenerUsuario(m.autorId);
+                                const autor = m.autor || usuariosPorId[String(m.autorId)];
                                 const rol = autor?.rol || "Usuario";
                                 return (
                                     <div className="mensaje" key={m.id || i}>
@@ -215,11 +253,12 @@ function DetalleTicketUsuario() {
                                         placeholder="Escribe aquí si tienes un dato nuevo que ayude al técnico..."
                                         value={comentario}
                                         onChange={(e) => setComentario(e.target.value)}
+                                        disabled={enviando}
                                         required
                                     />
                                     <div className="enviar">
-                                        <button type="submit" className="btn-primario">
-                                            Enviar comentario
+                                        <button type="submit" className="btn-primario" disabled={enviando}>
+                                            {enviando ? "Enviando..." : "Enviar comentario"}
                                         </button>
                                         <small>
                                             Las notas internas del equipo técnico no se muestran aquí.
@@ -234,15 +273,15 @@ function DetalleTicketUsuario() {
                                 <h3>Datos del reporte</h3>
                                 <div className="fila">
                                     <span>Categoría</span>
-                                    <span>{obtenerCategoria(ticket.categoriaId)?.nombre}</span>
+                                    <span>{categoria?.nombre}</span>
                                 </div>
                                 <div className="fila">
                                     <span>Subcategoría</span>
-                                    <span>{obtenerSubcategoria(ticket.subcategoriaId)?.nombre}</span>
+                                    <span>{subcategoria?.nombre}</span>
                                 </div>
                                 <div className="fila">
                                     <span>Ambiente</span>
-                                    <span>{obtenerAmbiente(ticket.ambienteId)?.codigo}</span>
+                                    <span>{ambiente?.codigo}</span>
                                 </div>
                                 <div className="fila">
                                     <span>Registrado</span>
@@ -282,7 +321,7 @@ function DetalleTicketUsuario() {
 
             {mostrarCancelar && ticket && (
                 <ModalCancelarTicket
-                    codigo={ticket.id}
+                    codigo={ticketCodigo}
                     onCerrar={() => setMostrarCancelar(false)}
                     onConfirmar={confirmarCancelacion}
                 />

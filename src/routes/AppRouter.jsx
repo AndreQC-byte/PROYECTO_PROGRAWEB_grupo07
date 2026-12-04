@@ -54,8 +54,15 @@ const VistaTemporal = ({ nombre }) => (
 
 // Componente para proteger rutas según el rol
 const RutaProtegida = ({ children, rolesPermitidos }) => {
-  const { usuario } = useAuth();
+  const { usuario, cargandoSesion } = useAuth();
 
+  if (cargandoSesion) {
+    return (
+      <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+        Cargando sesión...
+      </div>
+    );
+  }
   if (!usuario) return <Navigate to="/login" replace />;
   if (rolesPermitidos && !rolesPermitidos.includes(usuario.rol)) {
     return <Navigate to="/403" replace />;
@@ -65,7 +72,7 @@ const RutaProtegida = ({ children, rolesPermitidos }) => {
 };
 
 const AppRouter = () => {
-  const { usuario } = useAuth();
+  const { usuario, cargandoSesion } = useAuth();
 
   return (
     <BrowserRouter>
@@ -84,7 +91,11 @@ const AppRouter = () => {
         <Route
           path="/dashboard"
           element={
-            usuario?.rol === 'Usuario' ? (
+            cargandoSesion ? (
+              <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                Cargando sesión...
+              </div>
+            ) : usuario?.rol === 'Usuario' ? (
               <Navigate to="/mis-tickets" replace />
             ) : usuario?.rol === 'Técnico' ? (
               <Navigate to="/tecnico/bandeja" replace />

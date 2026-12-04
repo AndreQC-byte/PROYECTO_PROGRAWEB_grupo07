@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import Boton from '../../components/common/Boton';
 import { useAuth } from '../../context/AuthContext';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useTickets } from '../../context/TicketsContext';
 import CampoFormulario from './CampoFormulario';
 import {
   UNIDADES,
-  actualizarPerfil,
-  cambiarContrasena,
-  obtenerAmbientesHabituales,
+  actualizarPerfilApi,
+  cambiarPasswordApi,
   resumenCuenta,
 } from './servicioAuth';
 import {
@@ -16,8 +16,6 @@ import {
   validarNombre,
   validarTelefono,
 } from './validaciones';
-
-const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
 
 export default function MiCuenta() {
   const { usuario } = useAuth();
@@ -52,6 +50,7 @@ const desdeUsuario = (u) => ({
 
 function DatosPersonales() {
   const { usuario, refrescarUsuario } = useAuth();
+  const { ambientes: ambientesCatalogo } = useCatalogo();
   const guardado = desdeUsuario(usuario);
 
   const [valores, setValores] = useState(guardado);
@@ -65,14 +64,13 @@ function DatosPersonales() {
   const errores = {
     nombres: validarNombre(valores.nombres, 'Escribe tus nombres'),
     apellidos: validarNombre(valores.apellidos, 'Escribe tus apellidos'),
-    telefono: validarTelefono(valores.telefono),
+    telefono: valores.telefono ? validarTelefono(valores.telefono) : '',
   };
   const errorVisible = (campo) => (tocados[campo] || intentoEnvio ? errores[campo] : '');
   const claseInput = (campo) => `auth-input ${errorVisible(campo) ? 'auth-input--error' : ''}`;
 
-  // La unidad actual siempre aparece en la lista, aunque no sea una de las predefinidas
   const unidades = [...new Set([guardado.unidad, ...UNIDADES].filter(Boolean))];
-  const ambientes = obtenerAmbientesHabituales();
+  const ambientes = [...new Set(ambientesCatalogo.map((a) => a.codigo))].sort();
 
   const cambiar = (campo) => (evento) => {
     const valor = evento.target.value;
@@ -97,15 +95,14 @@ function DatosPersonales() {
     if (Object.values(errores).some(Boolean)) return;
 
     setCargando(true);
-    await esperar(500);
-    const resultado = actualizarPerfil(usuario.id, valores);
+    const resultado = await actualizarPerfilApi(valores);
     setCargando(false);
 
     if (!resultado.ok) {
       setAviso({ tipo: 'error', texto: resultado.mensaje });
       return;
     }
-    refrescarUsuario();
+    await refrescarUsuario();
     setAviso({ tipo: 'exito', texto: 'Datos actualizados correctamente.' });
   };
 
@@ -165,6 +162,7 @@ function DatosPersonales() {
             onChange={cambiar('unidad')}
             disabled={cargando}
           >
+            <option value="">Sin especificar</option>
             {unidades.map((unidad) => (
               <option key={unidad} value={unidad}>{unidad}</option>
             ))}
@@ -202,7 +200,6 @@ function DatosPersonales() {
 const VACIO = { actual: '', nueva: '', confirmar: '' };
 
 function CambiarContrasena() {
-  const { usuario } = useAuth();
   const [valores, setValores] = useState(VACIO);
   const [tocados, setTocados] = useState({});
   const [intentoEnvio, setIntentoEnvio] = useState(false);
@@ -233,8 +230,7 @@ function CambiarContrasena() {
     if (Object.values(errores).some(Boolean)) return;
 
     setCargando(true);
-    await esperar(500);
-    const resultado = cambiarContrasena(usuario.id, valores.actual, valores.nueva);
+    const resultado = await cambiarPasswordApi(valores.actual, valores.nueva);
     setCargando(false);
 
     if (!resultado.ok) {
@@ -325,9 +321,9 @@ function ResumenCuenta({ usuario }) {
     <aside className="auth-pila">
       <div className="auth-caja auth-caja--chica">
         <div className="auth-resumen-cab">
-          <span className="auth-avatar">{iniciales}</span>
+          <span className="auth-avatar">{iniciales || 'U'}</span>
           <div>
-            <strong>{usuario.nombres} {usuario.apellidos}</strong>
+            <strong>{usuario.nombre}</strong>
             <p className="auth-aux">
               {usuario.rol}{usuario.vinculo ? ` · ${usuario.vinculo}` : ''}
             </p>

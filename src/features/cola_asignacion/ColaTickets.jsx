@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import * as servicioCola from './servicioCola';
 import { useAuth } from '../../context/AuthContext';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useTickets } from '../../context/TicketsContext';
 import {
   formatearDuracion,
@@ -19,9 +20,13 @@ const ColaTickets = () => {
   const [searchParams] = useSearchParams();
   const busquedaParam = searchParams.get('buscar') || '';
   const { usuario } = useAuth();
+  const { categorias, subcategorias, ambientes, tecnicos } = useCatalogo();
   const {
     tickets,
     historiales,
+    usuariosPorId,
+    cargando,
+    errorCarga,
     ahora,
     asignarTickets,
     cambiarPrioridadTickets,
@@ -41,6 +46,7 @@ const ColaTickets = () => {
   const [modalAsignar, setModalAsignar] = useState(false);
   const [modalPrioridad, setModalPrioridad] = useState(false);
   const [modalDevolver, setModalDevolver] = useState(false);
+  const [procesando, setProcesando] = useState(false);
 
   const [tecnicoSeleccionadoId, setTecnicoSeleccionadoId] = useState('');
   const [notaTecnico, setNotaTecnico] = useState('');
@@ -61,20 +67,16 @@ const ColaTickets = () => {
     [tickets, historiales, ahora]
   );
 
-  const tecnicos = useMemo(() => servicioCola.obtenerTecnicos(), []);
-  const categorias = useMemo(() => servicioCola.obtenerCategorias(), []);
-  const subcategorias = useMemo(() => servicioCola.obtenerSubcategorias(), []);
-  const ambientes = useMemo(() => servicioCola.obtenerAmbientes(), []);
-  const usuarios = useMemo(() => servicioCola.obtenerUsuarios(), []);
-
-  // Enriquecer tickets con nombres reales y antigüedad calculada desde fechaRegistro
   const ticketsEnriquecidos = useMemo(() => {
     return tickets.map((t) => {
-      const usr = usuarios.find((u) => u.id === t.usuarioId);
-      const cat = categorias.find((c) => c.id === t.categoriaId);
-      const sub = subcategorias.find((s) => s.id === t.subcategoriaId);
-      const amb = ambientes.find((a) => a.id === t.ambienteId);
-      const tec = tecnicos.find((u) => u.id === t.tecnicoAsignadoId);
+      const usr = t.creador || usuariosPorId[String(t.usuarioId)];
+      const cat = t.categoria || categorias.find((c) => String(c.id) === String(t.categoriaId));
+      const sub = t.subcategoria || subcategorias.find((s) => String(s.id) === String(t.subcategoriaId));
+      const amb = t.ambiente || ambientes.find((a) => String(a.id) === String(t.ambienteId));
+      const tec =
+        t.tecnico ||
+        tecnicos.find((u) => String(u.id) === String(t.tecnicoAsignadoId)) ||
+        usuariosPorId[String(t.tecnicoAsignadoId)];
 
       const antiguedadMinutos = minutosDesde(t.fechaRegistro, ahora);
       const ultimaActividad = t.fechaAsignacion || t.fechaRegistro;
@@ -84,30 +86,31 @@ const ColaTickets = () => {
 
       return {
         ...t,
-        solicitanteNombre: usr ? `${usr.nombres} ${usr.apellidos}` : 'Usuario Ulima',
+        codigoVisible: t.codigo || String(t.id),
+        solicitanteNombre: usr ? usr.nombre : 'Usuario Ulima',
         categoriaNombre: cat ? cat.nombre : 'General',
         subcategoriaNombre: sub ? sub.nombre : '',
-        ambienteCodigo: amb ? amb.codigo : (t.ambiente || 'Sin ambiente'),
-        tecnicoNombre: tec ? `${tec.nombres} ${tec.apellidos}` : 'Sin asignar',
+        ambienteCodigo: amb ? amb.codigo : 'Sin ambiente',
+        tecnicoNombre: tec ? tec.nombre : 'Sin asignar',
         antiguedadMinutos,
         antiguedadTexto: formatearDuracion(antiguedadMinutos),
         minutosSinAtencion,
       };
     });
-  }, [tickets, usuarios, categorias, subcategorias, ambientes, tecnicos, ahora]);
+  }, [tickets, usuariosPorId, categorias, subcategorias, ambientes, tecnicos, ahora]);
 
   const ticketsFiltrados = useMemo(() => {
     const q = buscar.trim().toLowerCase();
     return ticketsEnriquecidos.filter((t) => {
       const coincideQ =
         !q ||
-        t.id.toLowerCase().includes(q) ||
+        t.codigoVisible.toLowerCase().includes(q) ||
         t.asunto.toLowerCase().includes(q) ||
         t.solicitanteNombre.toLowerCase().includes(q) ||
         t.ambienteCodigo.toLowerCase().includes(q);
       const coincidePrioridad = !filtroPrioridad || t.prioridad === filtroPrioridad;
       const coincideEstado = !filtroEstado || t.estado === filtroEstado;
-      const coincideCategoria = !filtroCategoria || t.categoriaId === filtroCategoria;
+      const coincideCategoria = !filtroCategoria || String(t.categoriaId) === String(filtroCategoria);
       const coincideAmbiente = !filtroAmbiente || t.ambienteCodigo === filtroAmbiente;
 
       return coincideQ && coincidePrioridad && coincideEstado && coincideCategoria && coincideAmbiente;
@@ -150,18 +153,18 @@ const ColaTickets = () => {
 
   const tecnicosHabilitados = useMemo(() => {
     const catsSeleccionadas = new Set(
-      tickets.filter((t) => seleccionados.includes(t.id)).map((t) => t.categoriaId)
+      tickets.filter((t) => seleccionados.includes(t.id)).map((t) => String(t.categoriaId))
     );
 
     return tecnicos.map((tec) => {
       const ticketsAsignados = tickets.filter(
         (t) =>
-          t.tecnicoAsignadoId === tec.id &&
+          String(t.tecnicoAsignadoId) === String(tec.id) &&
           ['Abierto', 'Reabierto', 'En atención', 'En espera'].includes(t.estado)
       );
       const criticos = ticketsAsignados.filter((t) => t.prioridad === 'Crítica').length;
       const esHabilitado = Array.from(catsSeleccionadas).some((cId) =>
-        (tec.especialidades || []).includes(cId)
+        (tec.especialidades || []).map(String).includes(cId)
       );
 
       return {
@@ -181,8 +184,9 @@ const ColaTickets = () => {
     [tickets, seleccionados]
   );
 
-  const procesarAsignacion = (e) => {
+  const procesarAsignacion = async (e) => {
     e.preventDefault();
+    if (procesando) return;
     if (!tecnicoSeleccionadoId) {
       setErrorAsignacion('Debes seleccionar un técnico habilitado.');
       return;
@@ -193,67 +197,96 @@ const ColaTickets = () => {
       return;
     }
 
-    asignarTickets(seleccionados, tecnicoSeleccionadoId, notaTecnico, motivoReasignacion, usuario?.id);
+    setProcesando(true);
+    try {
+      await asignarTickets(seleccionados, tecnicoSeleccionadoId, notaTecnico, motivoReasignacion, usuario?.id);
 
-    const tec = tecnicos.find((u) => u.id === tecnicoSeleccionadoId);
-    setNotificacion({
-      tipo: 'exito',
-      mensaje: `${seleccionados.length} ticket(s) asignado(s) exitosamente a ${tec?.nombres} ${tec?.apellidos}.`,
-    });
+      const tec = tecnicos.find((u) => String(u.id) === String(tecnicoSeleccionadoId));
+      setNotificacion({
+        tipo: 'exito',
+        mensaje: `${seleccionados.length} ticket(s) asignado(s) exitosamente a ${tec?.nombre || 'técnico'}.`,
+      });
 
-    setModalAsignar(false);
-    setSeleccionados([]);
-    setTecnicoSeleccionadoId('');
-    setNotaTecnico('');
-    setMotivoReasignacion('');
-    setErrorAsignacion('');
+      setModalAsignar(false);
+      setSeleccionados([]);
+      setTecnicoSeleccionadoId('');
+      setNotaTecnico('');
+      setMotivoReasignacion('');
+      setErrorAsignacion('');
+    } catch (error) {
+      setErrorAsignacion(error.message || 'No se pudo asignar los tickets.');
+    } finally {
+      setProcesando(false);
+    }
   };
 
-  const procesarCambioPrioridad = (e) => {
+  const procesarCambioPrioridad = async (e) => {
     e.preventDefault();
+    if (procesando) return;
     if (!motivoPrioridad.trim()) {
       setErrorPrioridad('El motivo del cambio de prioridad es obligatorio.');
       return;
     }
 
-    cambiarPrioridadTickets(seleccionados, nuevaPrioridad, motivoPrioridad, usuario?.id);
+    setProcesando(true);
+    try {
+      await cambiarPrioridadTickets(seleccionados, nuevaPrioridad, motivoPrioridad, usuario?.id);
 
-    setNotificacion({
-      tipo: 'exito',
-      mensaje: `Prioridad de ${seleccionados.length} ticket(s) actualizada a "${nuevaPrioridad}". Motivo registrado en bitácora.`,
-    });
+      setNotificacion({
+        tipo: 'exito',
+        mensaje: `Prioridad de ${seleccionados.length} ticket(s) actualizada a "${nuevaPrioridad}". Motivo registrado en bitácora.`,
+      });
 
-    setModalPrioridad(false);
-    setSeleccionados([]);
-    setMotivoPrioridad('');
-    setErrorPrioridad('');
+      setModalPrioridad(false);
+      setSeleccionados([]);
+      setMotivoPrioridad('');
+      setErrorPrioridad('');
+    } catch (error) {
+      setErrorPrioridad(error.message || 'No se pudo actualizar la prioridad.');
+    } finally {
+      setProcesando(false);
+    }
   };
 
-  const procesarDevolucion = () => {
-    devolverTicketsACola(seleccionados, usuario?.id);
+  const procesarDevolucion = async () => {
+    if (procesando) return;
+    setProcesando(true);
+    try {
+      await devolverTicketsACola(seleccionados, usuario?.id);
 
-    setNotificacion({
-      tipo: 'advertencia',
-      mensaje: `${seleccionados.length} ticket(s) devuelto(s) a la cola con estado Abierto y sin técnico asignado.`,
-    });
+      setNotificacion({
+        tipo: 'advertencia',
+        mensaje: `${seleccionados.length} ticket(s) devuelto(s) a la cola con estado Abierto y sin técnico asignado.`,
+      });
 
-    setModalDevolver(false);
-    setSeleccionados([]);
+      setModalDevolver(false);
+      setSeleccionados([]);
+    } catch (error) {
+      setModalDevolver(false);
+      setNotificacion({
+        tipo: 'error',
+        mensaje: error.message || 'No se pudieron devolver los tickets a la cola.',
+      });
+    } finally {
+      setProcesando(false);
+    }
   };
 
   return (
     <div className="cola-contenedor">
-      {notificacion && (
-        <div className={`notificacion-banner notificacion-${notificacion.tipo}`}>
-          <span>{notificacion.mensaje}</span>
-          <button
-            type="button"
-            className="btn-cerrar-modal"
-            style={{ fontSize: '16px' }}
-            onClick={() => setNotificacion(null)}
-          >
-            ×
-          </button>
+      {(notificacion || errorCarga) && (
+        <div className={`notificacion-banner notificacion-${notificacion?.tipo || 'error'}`}>
+          <span>{notificacion?.mensaje || errorCarga}</span>
+          {notificacion && (
+            <button
+              type="button"
+              className="btn-cerrar-modal"
+              style={{ fontSize: '16px' }}
+              onClick={() => setNotificacion(null)}
+            >
+              ×
+            </button>
+          )}
         </div>
       )}
 
@@ -329,13 +362,19 @@ const ColaTickets = () => {
         onLimpiar={limpiarFiltros}
       />
 
-      <TablaColaTickets
-        ticketsOrdenados={ticketsOrdenados}
-        seleccionados={seleccionados}
-        onToggleTodo={toggleSeleccionarTodo}
-        onToggleUno={toggleSeleccionarUno}
-        onLimpiarFiltros={limpiarFiltros}
-      />
+      {cargando ? (
+        <div className="catalogo-vacio-caja">
+          <p className="catalogo-vacio-desc">Cargando cola de atención desde el servidor...</p>
+        </div>
+      ) : (
+        <TablaColaTickets
+          ticketsOrdenados={ticketsOrdenados}
+          seleccionados={seleccionados}
+          onToggleTodo={toggleSeleccionarTodo}
+          onToggleUno={toggleSeleccionarUno}
+          onLimpiarFiltros={limpiarFiltros}
+        />
+      )}
 
       {seleccionados.length > 0 && (
         <div className="cola-barra-lote-flotante">
@@ -409,7 +448,7 @@ const ColaTickets = () => {
         <DialogoConfirmacion
           titulo={`¿Devolver ${seleccionados.length} ticket(s) a la cola?`}
           mensaje="Se quitará el técnico asignado y los tickets volverán al estado Abierto. La bitácora conserva el historial."
-          textoConfirmar="Devolver a la cola"
+          textoConfirmar={procesando ? 'Devolviendo...' : 'Devolver a la cola'}
           onConfirmar={procesarDevolucion}
           onCancelar={() => setModalDevolver(false)}
         />

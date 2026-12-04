@@ -3,30 +3,31 @@ import { Link, Navigate, useLocation } from "react-router-dom";
 import "../../styles/registro.css";
 import EtiquetaPrioridad from "../../components/common/EtiquetaPrioridad";
 import EtiquetaEstado from "../../components/common/EtiquetaEstado";
+import { useCatalogo } from "../../context/CatalogoContext";
 import { useTickets } from "../../context/TicketsContext";
 import { fechaLimiteAtencion } from "./servicioTickets";
-import {
-  obtenerAmbiente,
-  obtenerCategoria,
-  obtenerSubcategoria,
-  formatearHora,
-  formatearFechaCorta,
-} from "../atencion_cierre_tickets/servicioAtencion";
+import { formatearHora, formatearFechaCorta } from "../atencion_cierre_tickets/servicioAtencion";
 
 function ConfirmacionTicket() {
   const { state } = useLocation();
+  const { categorias, subcategorias, ambientes } = useCatalogo();
   const { tickets, historiales, ahora } = useTickets();
   const [copiado, setCopiado] = useState(false);
 
-  const ticket = tickets.find((t) => t.id === state?.ticketId);
+  const ticket = tickets.find(
+    (t) => String(t.id) === String(state?.ticketId) || t.codigo === state?.ticketId
+  );
 
-  // Si entran directo a esta dirección, no hay ticket: vuelven al formulario
   if (!ticket) return <Navigate to="/nuevo-ticket" replace />;
 
+  const codigo = ticket.codigo || ticket.id;
   const limite = fechaLimiteAtencion(ticket, historiales[ticket.id], ahora);
+  const categoria = ticket.categoria || categorias.find((c) => String(c.id) === String(ticket.categoriaId));
+  const subcategoria = ticket.subcategoria || subcategorias.find((s) => String(s.id) === String(ticket.subcategoriaId));
+  const ambiente = ticket.ambiente || ambientes.find((a) => String(a.id) === String(ticket.ambienteId));
 
   function copiarCodigo() {
-    navigator.clipboard.writeText(ticket.id);
+    navigator.clipboard.writeText(codigo);
     setCopiado(true);
     setTimeout(() => setCopiado(false), 2000);
   }
@@ -42,7 +43,7 @@ function ConfirmacionTicket() {
         </p>
 
         <div className="codigo">
-          <span id="numero">{ticket.id}</span>
+          <span id="numero">{codigo}</span>
           <button type="button" id="copiar" onClick={copiarCodigo}>
             {copiado ? "Copiado" : "Copiar"}
           </button>
@@ -64,9 +65,9 @@ function ConfirmacionTicket() {
           <div className="amb">
             <small>Ambiente</small>
             <p id="place">
-              {obtenerAmbiente(ticket.ambienteId)?.codigo} - {obtenerCategoria(ticket.categoriaId)?.nombre}
+              {ambiente?.codigo} - {categoria?.nombre}
             </p>
-            <p>{obtenerSubcategoria(ticket.subcategoriaId)?.nombre}</p>
+            <p>{subcategoria?.nombre}</p>
           </div>
         </div>
 
@@ -78,7 +79,7 @@ function ConfirmacionTicket() {
         </div>
 
         <div className="botoncitos">
-          <Link to={`/mis-tickets/${ticket.id}`} className="btn-primario">
+          <Link to={`/mis-tickets/${codigo}`} className="btn-primario">
             Ver el detalle del ticket
           </Link>
           <Link to="/mis-tickets" className="btn-secundario">

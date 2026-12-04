@@ -1,4 +1,4 @@
-// Capa de datos y reglas de negocio de la HU-3 (Registro y seguimiento de tickets).
+// Capa de reglas de negocio puras de la HU-3 (Registro y seguimiento de tickets).
 import {
   DIAS_PLAZO_ENCUESTA,
   ESTADOS,
@@ -12,16 +12,8 @@ import {
   formatearDia,
   formatearFechaHora,
   minutosDesde,
-  obtenerCategoriaPorIdCompartida,
-  obtenerSubcategoriaPorIdCompartida,
-  obtenerUsuarioPorIdCompartido,
   puedeCancelar,
 } from '../../context/servicioTicketsCompartido';
-import {
-  obtenerAmbientes,
-  obtenerCategorias,
-  obtenerSubcategorias,
-} from '../catalogo/servicioCatalogo';
 import { nombreCorto } from '../atencion_cierre_tickets/servicioAtencion';
 
 export {
@@ -38,74 +30,73 @@ export {
   puedeCancelar,
 };
 
-// ---------- Catálogo vivo (lee desde HU-2, respetando categorías/subcategorías desactivadas) ----------
+export const obtenerCategoriasActivas = (categorias = []) =>
+  categorias.filter((c) => c.estado === 'Activa');
 
-export const obtenerCategoriasActivas = () =>
-  obtenerCategorias().filter((c) => c.estado === 'Activa');
-
-export const obtenerSubcategoriasDe = (categoriaId) => {
-  const categoria = obtenerCategorias().find((c) => c.id === categoriaId);
+export const obtenerSubcategoriasDe = (categorias = [], subcategorias = [], categoriaId) => {
+  const categoria = categorias.find((c) => String(c.id) === String(categoriaId));
   if (!categoria || categoria.estado !== 'Activa') return [];
-  return obtenerSubcategorias().filter(
-    (s) => s.categoriaPadreId === categoriaId && s.estado === 'Activa'
+  return subcategorias.filter(
+    (s) => String(s.categoriaPadreId) === String(categoriaId) && s.estado === 'Activa'
   );
 };
 
-export const buscarAmbientePorCodigo = (codigo) =>
-  obtenerAmbientes().find((a) => a.codigo.toLowerCase() === codigo.trim().toLowerCase());
+export const buscarAmbientePorCodigo = (ambientes = [], codigo = '') =>
+  ambientes.find((a) => a.codigo.toLowerCase() === codigo.trim().toLowerCase()) || null;
 
-// "Aula - Pabellón A - piso 2"
+// "Laboratorio - Pabellón H - piso 2"
 export const describirAmbiente = (ambiente) =>
-  `${ambiente.tipo} - Pabellón ${ambiente.pabellon} - piso ${ambiente.piso}`;
+  `${ambiente.tipo || ambiente.nombre} - Pabellón ${ambiente.pabellon}${ambiente.piso ? ` - piso ${ambiente.piso}` : ''}`;
 
-// ---------- Consultas sobre tickets y encuestas ----------
-
-export const contarTickets = (tickets, usuarioId) => {
-  const mios = tickets.filter((t) => t.usuarioId === usuarioId);
+export const contarTickets = (tickets = [], usuarioId) => {
+  const mios = tickets.filter((t) => String(t.usuarioId) === String(usuarioId));
   return { total: mios.length, enCurso: mios.filter(estaEnCurso).length };
 };
 
-export const ticketsDeUsuario = (tickets, usuarioId) =>
+export const ticketsDeUsuario = (tickets = [], usuarioId) =>
   tickets
-    .filter((t) => t.usuarioId === usuarioId)
+    .filter((t) => String(t.usuarioId) === String(usuarioId))
     .sort((a, b) => new Date(b.fechaRegistro) - new Date(a.fechaRegistro));
 
-export const encuestasDeUsuario = (encuestas, usuarioId, estado) =>
-  encuestas.filter((e) => e.usuarioId === usuarioId && (!estado || e.estado === estado));
+export const encuestasDeUsuario = (encuestas = [], usuarioId, estado) =>
+  encuestas.filter(
+    (e) => String(e.usuarioId) === String(usuarioId) && (!estado || e.estado === estado)
+  );
 
-// Encuestas que el usuario aún puede responder: pendientes y dentro del plazo de 7 días
-export const contarEncuestasPendientes = (encuestas, usuarioId) =>
+export const contarEncuestasPendientes = (encuestas = [], usuarioId) =>
   encuestasDeUsuario(encuestas, usuarioId, 'Pendiente').filter(
     (e) => Date.now() <= new Date(e.fechaEnvio).getTime() + DIAS_PLAZO_ENCUESTA * MS_DIA
   ).length;
 
-// Solo lo que el usuario puede ver: las notas internas del equipo técnico no
 export const comentariosPublicos = (ticket) =>
   (ticket.bitacora || []).filter((b) => b.tipo === 'Comentario Público');
 
-// La encuesta se envía al cerrar el ticket, así que su fecha de envío es la del cierre
-export const fechaCierre = (ticket, encuestas) =>
-  ticket.fechaCierre || encuestas.find((e) => e.ticketId === ticket.id)?.fechaEnvio || null;
+export const fechaCierre = (ticket, encuestas = []) =>
+  ticket.fechaCierre ||
+  encuestas.find((e) => String(e.ticketId) === String(ticket.id))?.fechaEnvio ||
+  null;
 
-// ---------- Encuesta pendiente y reapertura ----------
+export const encuestaPendienteDe = (ticket, encuestas = []) =>
+  encuestas.find(
+    (e) => String(e.ticketId) === String(ticket.id) && e.estado === 'Pendiente'
+  ) || null;
 
-export const encuestaPendienteDe = (ticket, encuestas) =>
-  encuestas.find((e) => e.ticketId === ticket.id && e.estado === 'Pendiente') || null;
-
-// Datos que muestra TicketCerradoEncuesta: quién resolvió, cuándo, la solución y el plazo de 7 días
-export const datosCierre = (ticket, encuestas) => {
+export const datosCierre = (ticket, encuestas = [], usuariosPorId = {}) => {
   const cierre = fechaCierre(ticket, encuestas);
   const limite = cierre
     ? new Date(new Date(cierre).getTime() + DIAS_PLAZO_ENCUESTA * MS_DIA).toISOString()
     : null;
 
-  const respuestas = comentariosPublicos(ticket).filter(
-    (c) => obtenerUsuarioPorIdCompartido(c.autorId)?.rol !== 'Usuario'
-  );
+  const respuestas = comentariosPublicos(ticket).filter((c) => {
+    const autor = c.autor || usuariosPorId[String(c.autorId)];
+    return autor?.rol && autor.rol !== 'Usuario';
+  });
   const ultima = respuestas[respuestas.length - 1];
   const autor =
-    obtenerUsuarioPorIdCompartido(ultima?.autorId) ||
-    obtenerUsuarioPorIdCompartido(ticket.tecnicoAsignadoId);
+    ultima?.autor ||
+    usuariosPorId[String(ultima?.autorId)] ||
+    ticket.tecnico ||
+    usuariosPorId[String(ticket.tecnicoAsignadoId)];
 
   return {
     fechaResolucion: cierre,
@@ -116,18 +107,17 @@ export const datosCierre = (ticket, encuestas) => {
   };
 };
 
-// ---------- Filtros de "Mis tickets" ----------
-
 export const filtrarTickets = (
-  tickets,
+  tickets = [],
   { busqueda = '', estado = 'todos', categoriaId = 'todas', prioridad = 'todas', desde = '', hasta = '' }
 ) =>
   tickets.filter((t) => {
     const texto = busqueda.trim().toLowerCase();
-    if (texto && !t.id.toLowerCase().includes(texto)) return false;
+    const codigo = (t.codigo || String(t.id)).toLowerCase();
+    if (texto && !codigo.includes(texto)) return false;
     if (estado === 'en curso' && !estaEnCurso(t)) return false;
     if (estado !== 'todos' && estado !== 'en curso' && t.estado !== estado) return false;
-    if (categoriaId !== 'todas' && t.categoriaId !== categoriaId) return false;
+    if (categoriaId !== 'todas' && String(t.categoriaId) !== String(categoriaId)) return false;
     if (prioridad !== 'todas' && t.prioridad !== prioridad) return false;
     const dia = diaLima(t.fechaRegistro);
     if (desde && dia < desde) return false;
@@ -135,17 +125,16 @@ export const filtrarTickets = (
     return true;
   });
 
-// ---------- Validación de duplicados ----------
-
-export const buscarDuplicado = (tickets, ambienteId, categoriaId) =>
+export const buscarDuplicado = (tickets = [], ambienteId, categoriaId) =>
   tickets.find(
-    (t) => t.ambienteId === ambienteId && t.categoriaId === categoriaId && estaEnCurso(t)
+    (t) =>
+      String(t.ambienteId) === String(ambienteId) &&
+      String(t.categoriaId) === String(categoriaId) &&
+      estaEnCurso(t)
   );
 
-// ---------- Línea de tiempo del detalle ----------
-
-export const construirLineaTiempo = (ticket, encuestas, historiales = {}) => {
-  const tecnico = obtenerUsuarioPorIdCompartido(ticket.tecnicoAsignadoId);
+export const construirLineaTiempo = (ticket, encuestas = [], historiales = {}, usuariosPorId = {}) => {
+  const tecnico = ticket.tecnico || usuariosPorId[String(ticket.tecnicoAsignadoId)];
   const nombreTecnico = tecnico ? nombreCorto(tecnico) : '';
   const eventos =
     historiales[ticket.id]?.length > 0
@@ -153,7 +142,7 @@ export const construirLineaTiempo = (ticket, encuestas, historiales = {}) => {
       : construirHistorialInicial(ticket, encuestas);
 
   const hitos = eventos.map((e, i) => {
-    const autor = obtenerUsuarioPorIdCompartido(e.autorId);
+    const autor = e.autor || usuariosPorId[String(e.autorId)];
     const nombreAutor = autor ? nombreCorto(autor) : nombreTecnico;
     const esUltimo = i === eventos.length - 1;
 
@@ -214,10 +203,4 @@ export const construirLineaTiempo = (ticket, encuestas, historiales = {}) => {
   }
 
   return hitos;
-};
-
-export const validarCategoriaActiva = (categoriaId, subcategoriaId) => {
-  const cat = obtenerCategoriaPorIdCompartida(categoriaId);
-  const sub = obtenerSubcategoriaPorIdCompartida(subcategoriaId);
-  return Boolean(cat && cat.estado === 'Activa' && sub && sub.estado === 'Activa');
 };

@@ -4,6 +4,7 @@ import Boton from '../../components/common/Boton';
 import EtiquetaEstado from '../../components/common/EtiquetaEstado';
 import EtiquetaPrioridad from '../../components/common/EtiquetaPrioridad';
 import Bitacora from '../../components/ticket/Bitacora';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useAtencion } from './ContextoAtencion';
 import ModalCambiarEstado from './ModalCambiarEstado';
 import ModalCerrarTicket from './ModalCerrarTicket';
@@ -19,24 +20,30 @@ import {
   minutosDeAtencion,
   nombreCompleto,
   nombreCorto,
-  obtenerAmbiente,
-  obtenerCategoria,
-  obtenerSubcategoria,
-  obtenerUsuario,
   puedeCerrar,
   TRANSICIONES,
 } from './servicioAtencion';
 
-// Vista 5.1 (detalle del ticket para el técnico) y 5.2 (entrada de bitácora)
 export default function DetalleTicket() {
   const { id } = useParams();
-  const { tickets, historiales, ahora, notificar, agregarEntradaBitacora, cambiarEstado, cerrarTicket } = useAtencion();
-  const [modal, setModal] = useState(null); // 'estado' | 'cierre' | null
+  const { categorias, subcategorias, ambientes } = useCatalogo();
+  const {
+    tickets,
+    historiales,
+    usuariosPorId,
+    ahora,
+    notificar,
+    agregarEntradaBitacora,
+    cambiarEstado,
+    cerrarTicket,
+  } = useAtencion();
+  const [modal, setModal] = useState(null);
   const [tipoEntrada, setTipoEntrada] = useState('Nota Interna');
   const [texto, setTexto] = useState('');
   const [errorEntrada, setErrorEntrada] = useState('');
+  const [guardando, setGuardando] = useState(false);
 
-  const ticket = tickets.find((t) => t.id === id);
+  const ticket = tickets.find((t) => String(t.id) === String(id) || t.codigo === id);
 
   if (!ticket) {
     return (
@@ -48,19 +55,20 @@ export default function DetalleTicket() {
     );
   }
 
+  const codigoVisible = ticket.codigo || ticket.id;
   const eventos = historiales[ticket.id] || construirHistorialInicial(ticket);
-  const solicitante = obtenerUsuario(ticket.usuarioId);
-  const ambiente = obtenerAmbiente(ticket.ambienteId);
-  const categoria = obtenerCategoria(ticket.categoriaId);
-  const subcategoria = obtenerSubcategoria(ticket.subcategoriaId);
+  const solicitante = ticket.creador || usuariosPorId[String(ticket.usuarioId)];
+  const ambiente = ticket.ambiente || ambientes.find((a) => String(a.id) === String(ticket.ambienteId));
+  const categoria = ticket.categoria || categorias.find((c) => String(c.id) === String(ticket.categoriaId));
+  const subcategoria = ticket.subcategoria || subcategorias.find((s) => String(s.id) === String(ticket.subcategoriaId));
   const cerrado = ticket.estado === 'Cerrado';
   const plazo = calcularEstadoPlazo(ticket, eventos, ahora);
   const duraciones = calcularDuraciones(eventos, ahora);
   const actual = duraciones[duraciones.length - 1];
   const esInterna = tipoEntrada === 'Nota Interna';
 
-  const entradas = ticket.bitacora.map((b) => {
-    const autor = obtenerUsuario(b.autorId);
+  const entradas = (ticket.bitacora || []).map((b) => {
+    const autor = b.autor || usuariosPorId[String(b.autorId)];
     return {
       ...b,
       fecha: formatearFecha(b.fecha),
@@ -68,28 +76,52 @@ export default function DetalleTicket() {
     };
   });
 
-  const guardarEntrada = (e) => {
+  const guardarEntrada = async (e) => {
     e.preventDefault();
+    if (guardando) return;
     if (!texto.trim()) {
       setErrorEntrada(esInterna ? 'Escribe el detalle de la nota interna' : 'Escribe el comentario público');
       return;
     }
-    agregarEntradaBitacora(ticket.id, tipoEntrada, texto.trim());
-    notificar('exito', esInterna ? 'Nota interna guardada en la bitácora.' : 'Comentario público publicado en la bitácora.');
-    setTexto('');
-    setErrorEntrada('');
+    setGuardando(true);
+    try {
+      await agregarEntradaBitacora(ticket.id, tipoEntrada, texto.trim());
+      notificar('exito', esInterna ? 'Nota interna guardada en la bitácora.' : 'Comentario público publicado en la bitácora.');
+      setTexto('');
+      setErrorEntrada('');
+    } catch (error) {
+      setErrorEntrada(error.message || 'No se pudo guardar la entrada.');
+    } finally {
+      setGuardando(false);
+    }
   };
 
-  const guardarEstado = (nuevoEstado, datos) => {
-    cambiarEstado(ticket.id, nuevoEstado, datos);
-    setModal(null);
-    notificar('exito', `El ticket ${ticket.id} pasó a «${nuevoEstado}».`);
+  const guardarEstado = async (nuevoEstado, datos) => {
+    if (guardando) return;
+    setGuardando(true);
+    try {
+      await cambiarEstado(ticket.id, nuevoEstado, datos);
+      setModal(null);
+      notificar('exito', `El ticket ${codigoVisible} pasó a «${nuevoEstado}».`);
+    } catch (error) {
+      notificar('error', error.message || 'No se pudo actualizar el estado.');
+    } finally {
+      setGuardando(false);
+    }
   };
 
-  const cerrar = (solucion) => {
-    cerrarTicket(ticket.id, solucion);
-    setModal(null);
-    notificar('exito', `El ticket ${ticket.id} fue cerrado. Se envió la encuesta de satisfacción al usuario.`);
+  const cerrar = async (solucion) => {
+    if (guardando) return;
+    setGuardando(true);
+    try {
+      await cerrarTicket(ticket.id, solucion);
+      setModal(null);
+      notificar('exito', `El ticket ${codigoVisible} fue cerrado. El usuario ya puede responder la encuesta.`);
+    } catch (error) {
+      notificar('error', error.message || 'No se pudo cerrar el ticket.');
+    } finally {
+      setGuardando(false);
+    }
   };
 
   return (
@@ -97,7 +129,7 @@ export default function DetalleTicket() {
       <div className="atc-cabecera-ticket">
         <div>
           <div className="atc-fila-codigo">
-            <h1 className="atc-codigo-ticket">{ticket.id}</h1>
+            <h1 className="atc-codigo-ticket">{codigoVisible}</h1>
             <EtiquetaPrioridad prioridad={ticket.prioridad} />
             <EtiquetaEstado estado={ticket.estado} />
             {!cerrado && (
@@ -110,10 +142,10 @@ export default function DetalleTicket() {
         </div>
 
         <div className="atc-acciones">
-          <Boton onClick={() => setModal('estado')} disabled={(TRANSICIONES[ticket.estado] || []).length === 0}>
+          <Boton onClick={() => setModal('estado')} disabled={guardando || (TRANSICIONES[ticket.estado] || []).length === 0}>
             Cambiar estado
           </Boton>
-          <Boton tipo="secundario" onClick={() => setModal('cierre')} disabled={!puedeCerrar(ticket.estado)}>
+          <Boton tipo="secundario" onClick={() => setModal('cierre')} disabled={guardando || !puedeCerrar(ticket.estado)}>
             Cerrar ticket
           </Boton>
           <Link to={`/tecnico/ticket/${ticket.id}/historial`} className="atc-terciario">Historial</Link>
@@ -146,11 +178,12 @@ export default function DetalleTicket() {
                 aria-invalid={Boolean(errorEntrada)}
                 onChange={(e) => { setTexto(e.target.value); setErrorEntrada(''); }}
                 placeholder={esInterna ? 'Escribe aquí el detalle de la nota interna...' : 'Escribe aquí el comentario para el usuario...'}
+                disabled={guardando}
               />
               {errorEntrada && <p className="atc-error">{errorEntrada}</p>}
               <div className="atc-acciones-entrada">
-                <button type="submit" className={esInterna ? 'btn-primario atc-btn-acento' : 'btn-primario'}>
-                  {esInterna ? 'Guardar nota interna' : 'Publicar comentario'}
+                <button type="submit" className={esInterna ? 'btn-primario atc-btn-acento' : 'btn-primario'} disabled={guardando}>
+                  {guardando ? 'Guardando...' : esInterna ? 'Guardar nota interna' : 'Publicar comentario'}
                 </button>
               </div>
             </form>
@@ -175,10 +208,10 @@ export default function DetalleTicket() {
               <>
                 <strong className="atc-codigo atc-ambiente-codigo">{ambiente.codigo}</strong>
                 <p className="atc-auxiliar atc-muted">
-                  {ambiente.tipo} · Pabellón {ambiente.pabellon} · piso {ambiente.piso} · capacidad {ambiente.capacidad} · {ambiente.sede}
+                  {ambiente.tipo || ambiente.nombre} · Pabellón {ambiente.pabellon}{ambiente.piso ? ` · piso ${ambiente.piso}` : ''} · {ambiente.sede}
                 </p>
                 <p className="atc-auxiliar">
-                  {tickets.filter((t) => t.ambienteId === ambiente.id && t.estado !== 'Cerrado').length} ticket(s) abierto(s) en este ambiente
+                  {tickets.filter((t) => String(t.ambienteId) === String(ambiente.id) && t.estado !== 'Cerrado').length} ticket(s) abierto(s) en este ambiente
                 </p>
               </>
             ) : (
@@ -194,17 +227,22 @@ export default function DetalleTicket() {
               ))}
               {actual?.minutos !== null && ` · ${formatearDuracion(actual.minutos)} transcurridos`}
             </p>
-            {cerrado && <p className="atc-auxiliar atc-muted">Cerrado el {formatearFechaCorta(eventos[eventos.length - 1].fecha)} por {nombreCompleto(obtenerUsuario(eventos[eventos.length - 1].autorId))}.</p>}
+            {cerrado && (
+              <p className="atc-auxiliar atc-muted">
+                Cerrado el {formatearFechaCorta(eventos[eventos.length - 1].fecha)} por{' '}
+                {nombreCompleto(eventos[eventos.length - 1].autor || usuariosPorId[String(eventos[eventos.length - 1].autorId)])}.
+              </p>
+            )}
           </section>
         </div>
       </div>
 
       {modal === 'estado' && (
-        <ModalCambiarEstado ticket={ticket} onGuardar={guardarEstado} onCancelar={() => setModal(null)} />
+        <ModalCambiarEstado ticket={{ ...ticket, id: codigoVisible }} onGuardar={guardarEstado} onCancelar={() => setModal(null)} />
       )}
       {modal === 'cierre' && (
         <ModalCerrarTicket
-          ticket={ticket}
+          ticket={{ ...ticket, id: codigoVisible }}
           solicitante={nombreCorto(solicitante)}
           minutosAtencion={minutosDeAtencion(ticket, eventos, ahora)}
           onCerrar={cerrar}

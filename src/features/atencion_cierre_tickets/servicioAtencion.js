@@ -1,5 +1,4 @@
-// Capa de datos y reglas de negocio de la HU-5 (Atención y cierre).
-// Los componentes visuales no leen db.json: pasan por este módulo y por el almacén compartido.
+// Capa de reglas de negocio puras de la HU-5 (Atención y cierre).
 import {
   calcularDuraciones,
   calcularEstadoPlazo,
@@ -10,11 +9,6 @@ import {
   formatearHora,
   minutosDeAtencion,
   minutosParaVencer,
-  obtenerAmbientePorIdCompartido,
-  obtenerCategoriaPorIdCompartida,
-  obtenerHistorialTicket,
-  obtenerSubcategoriaPorIdCompartida,
-  obtenerUsuarioPorIdCompartido,
 } from '../../context/servicioTicketsCompartido';
 
 export {
@@ -27,10 +21,8 @@ export {
   formatearHora,
   minutosDeAtencion,
   minutosParaVencer,
-  obtenerHistorialTicket,
 };
 
-// Transiciones de estado permitidas para el técnico
 export const TRANSICIONES = {
   'Abierto': ['En atención'],
   'Reabierto': ['En atención'],
@@ -52,26 +44,27 @@ export const DESCRIPCION_ESTADO = {
 export const puedeCerrar = (estado) =>
   estado === 'En atención' || estado === 'Resuelto' || estado === 'Reabierto';
 
-// ---------- Lectura desde los módulos maestros compartidos ----------
-
-export const obtenerUsuario = (id) => obtenerUsuarioPorIdCompartido(id);
-export const obtenerAmbiente = (id) => obtenerAmbientePorIdCompartido(id);
-export const obtenerCategoria = (id) => obtenerCategoriaPorIdCompartida(id);
-export const obtenerSubcategoria = (id) => obtenerSubcategoriaPorIdCompartida(id);
-
 export const nombreCompleto = (usuario) =>
-  usuario ? `${usuario.nombres} ${usuario.apellidos}` : 'Usuario desconocido';
+  usuario ? usuario.nombre || `${usuario.nombres || ''} ${usuario.apellidos || ''}`.trim() : 'Usuario desconocido';
 
-// "Julio César" + "Paredes Soto" → "Julio Paredes Soto" (como en los mockups)
-export const nombreCorto = (usuario) =>
-  usuario ? `${usuario.nombres.split(' ')[0]} ${usuario.apellidos}` : 'Usuario desconocido';
+export const nombreCorto = (usuario) => {
+  if (!usuario) return 'Usuario desconocido';
+  const nombres = usuario.nombres || '';
+  const apellidos = usuario.apellidos || '';
+  if (nombres || apellidos) {
+    return `${nombres.split(' ')[0]} ${apellidos}`.trim();
+  }
+  return usuario.nombre || 'Usuario desconocido';
+};
 
-export const iniciales = (usuario) =>
-  usuario ? `${usuario.nombres[0]}${usuario.apellidos[0]}` : '??';
+export const iniciales = (usuario) => {
+  if (!usuario) return '??';
+  const a = (usuario.nombres || usuario.nombre || '').trim().charAt(0);
+  const b = (usuario.apellidos || '').trim().charAt(0);
+  return `${a}${b}`.toUpperCase() || a.toUpperCase() || '??';
+};
 
-// ---------- Cálculo de tiempo por etapa ----------
-
-export const calcularTiempoPorEtapa = (eventos, ahora) => {
+export const calcularTiempoPorEtapa = (eventos = [], ahora) => {
   const etapas = [
     { nombre: 'Abierto', estados: ['Abierto', 'Asignado', 'Reabierto'], color: 'info', minutos: 0 },
     { nombre: 'En atención', estados: ['En atención'], color: 'warning', minutos: 0 },

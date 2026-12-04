@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useTickets } from '../../context/TicketsContext';
 import {
   calcularEstadoPlazo,
@@ -17,22 +18,22 @@ const PRIORIDADES_PESO = { Crítica: 1, Alta: 2, Media: 3, Baja: 4 };
 
 const MiBandeja = () => {
   const { usuario } = useAuth();
-  const { tickets, historiales, ahora, autoasignarTicket } = useTickets();
+  const { categorias, ambientes, tecnicos } = useCatalogo();
+  const { tickets, historiales, usuariosPorId, cargando, errorCarga, ahora, autoasignarTicket } = useTickets();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const estadoParam = searchParams.get('estado') || '';
   const buscarParam = searchParams.get('buscar') || '';
 
-  const tecnicoActualId = usuario?.id || 'USR-002';
-  const nombreTecnico = usuario
-    ? `${usuario.nombres} ${usuario.apellidos}`
-    : 'Técnico asignado';
+  const tecnicoActualId = usuario?.id;
+  const nombreTecnico = usuario?.nombre || 'Técnico asignado';
 
   const [filtroRapido, setFiltroRapido] = useState(estadoParam ? '' : 'todos');
   const [filtroEstado, setFiltroEstado] = useState(estadoParam);
   const [prevEstadoParam, setPrevEstadoParam] = useState(estadoParam);
   const [orden, setOrden] = useState('prioridad_plazo');
   const [notificacion, setNotificacion] = useState(null);
+  const [autoasignandoId, setAutoasignandoId] = useState(null);
 
   if (prevEstadoParam !== estadoParam) {
     setPrevEstadoParam(estadoParam);
@@ -40,45 +41,41 @@ const MiBandeja = () => {
     setFiltroRapido(estadoParam ? '' : 'todos');
   }
 
-  const categorias = useMemo(() => servicioCola.obtenerCategorias(), []);
-  const ambientes = useMemo(() => servicioCola.obtenerAmbientes(), []);
-  const usuarios = useMemo(() => servicioCola.obtenerUsuarios(), []);
-
   const especialidadesNombres = useMemo(() => {
-    const tecObj = usuarios.find((u) => u.id === tecnicoActualId);
-    const espIds = tecObj?.especialidades || [];
+    const tecObj = tecnicos.find((u) => String(u.id) === String(tecnicoActualId));
+    const espIds = tecObj?.especialidades || usuario?.especialidades || [];
     return (
       espIds
-        .map((id) => categorias.find((c) => c.id === id)?.nombre)
+        .map((id) => categorias.find((c) => String(c.id) === String(id))?.nombre)
         .filter(Boolean)
         .join(' y ') || 'Sin especialidades'
     );
-  }, [usuarios, categorias, tecnicoActualId]);
+  }, [tecnicos, usuario, categorias, tecnicoActualId]);
 
-  // Tickets asignados al técnico con cálculo unificado de plazo y antigüedad real
   const misTickets = useMemo(() => {
     return tickets
-      .filter((t) => t.tecnicoAsignadoId === tecnicoActualId)
+      .filter((t) => String(t.tecnicoAsignadoId) === String(tecnicoActualId))
       .map((t) => {
-        const usr = usuarios.find((u) => u.id === t.usuarioId);
-        const cat = categorias.find((c) => c.id === t.categoriaId);
-        const amb = ambientes.find((a) => a.id === t.ambienteId);
+        const usr = t.creador || usuariosPorId[String(t.usuarioId)];
+        const cat = t.categoria || categorias.find((c) => String(c.id) === String(t.categoriaId));
+        const amb = t.ambiente || ambientes.find((a) => String(a.id) === String(t.ambienteId));
         const eventos = historiales[t.id] || construirHistorialInicial(t);
         const plazo = calcularEstadoPlazo(t, eventos, ahora);
         const antiguedadMinutos = minutosDesde(t.fechaRegistro, ahora);
 
         return {
           ...t,
-          solicitanteNombre: usr ? `${usr.nombres} ${usr.apellidos}` : 'Usuario desconocido',
+          codigoVisible: t.codigo || String(t.id),
+          solicitanteNombre: usr ? usr.nombre : 'Usuario desconocido',
           categoriaNombre: cat ? cat.nombre : 'Sin categoría',
-          ambienteCodigo: amb ? amb.codigo : (t.ambiente || 'Sin ambiente'),
+          ambienteCodigo: amb ? amb.codigo : 'Sin ambiente',
           plazo,
           plazoTexto: plazo.texto,
           plazoTipo: plazo.tipo,
           antiguedadMinutos,
         };
       });
-  }, [tickets, historiales, ahora, tecnicoActualId, usuarios, categorias, ambientes]);
+  }, [tickets, historiales, ahora, tecnicoActualId, usuariosPorId, categorias, ambientes]);
 
   const contadores = useMemo(() => {
     return {
@@ -91,7 +88,6 @@ const MiBandeja = () => {
     };
   }, [misTickets]);
 
-  // Tickets vencidos ordenados por mayor retraso para la alerta dinámica
   const ticketsVencidos = useMemo(() => {
     return misTickets
       .filter((t) => t.plazoTipo === 'vencido')
@@ -105,7 +101,7 @@ const MiBandeja = () => {
     const filtrados = misTickets.filter((t) => {
       if (
         q &&
-        !t.id.toLowerCase().includes(q) &&
+        !t.codigoVisible.toLowerCase().includes(q) &&
         !t.asunto.toLowerCase().includes(q) &&
         !t.solicitanteNombre.toLowerCase().includes(q)
       ) {
@@ -130,7 +126,7 @@ const MiBandeja = () => {
     if (orden === 'antiguedad') {
       ordenados.sort((a, b) => b.antiguedadMinutos - a.antiguedadMinutos);
     } else if (orden === 'codigo') {
-      ordenados.sort((a, b) => b.id.localeCompare(a.id));
+      ordenados.sort((a, b) => b.codigoVisible.localeCompare(a.codigoVisible));
     } else {
       ordenados.sort((a, b) => {
         const aTerm = ['Resuelto', 'Cerrado', 'Cancelado'].includes(a.estado) ? 1 : 0;
@@ -145,43 +141,57 @@ const MiBandeja = () => {
   }, [misTickets, buscarParam, filtroEstado, filtroRapido, orden, ahora]);
 
   const ticketsAutoasignables = useMemo(() => {
-    return servicioCola.obtenerTicketsDisponiblesParaTecnico(tickets, tecnicoActualId).map((t) => {
-      const cat = categorias.find((c) => c.id === t.categoriaId);
-      const amb = ambientes.find((a) => a.id === t.ambienteId);
-      const usr = usuarios.find((u) => u.id === t.usuarioId);
+    return servicioCola.obtenerTicketsDisponiblesParaTecnico(tickets, tecnicos, tecnicoActualId).map((t) => {
+      const cat = t.categoria || categorias.find((c) => String(c.id) === String(t.categoriaId));
+      const amb = t.ambiente || ambientes.find((a) => String(a.id) === String(t.ambienteId));
+      const usr = t.creador || usuariosPorId[String(t.usuarioId)];
 
       return {
         ...t,
+        codigoVisible: t.codigo || String(t.id),
         categoriaNombre: cat ? cat.nombre : 'General',
-        ambienteCodigo: amb ? amb.codigo : (t.ambiente || 'Sin ambiente'),
-        solicitanteNombre: usr ? `${usr.nombres} ${usr.apellidos}` : 'Usuario Ulima',
+        ambienteCodigo: amb ? amb.codigo : 'Sin ambiente',
+        solicitanteNombre: usr ? usr.nombre : 'Usuario Ulima',
       };
     });
-  }, [tickets, tecnicoActualId, categorias, ambientes, usuarios]);
+  }, [tickets, tecnicos, tecnicoActualId, categorias, ambientes, usuariosPorId]);
 
-  const ejecutarAutoasignacion = (ticket) => {
-    autoasignarTicket(ticket.id, tecnicoActualId);
-    setNotificacion({
-      tipo: 'exito',
-      mensaje: `Ticket ${ticket.id} autoasignado correctamente a tu bandeja de atención.`,
-    });
+  const ejecutarAutoasignacion = async (ticket) => {
+    if (autoasignandoId) return;
+    setAutoasignandoId(ticket.id);
+    try {
+      await autoasignarTicket(ticket.id, tecnicoActualId);
+      setNotificacion({
+        tipo: 'exito',
+        mensaje: `Ticket ${ticket.codigoVisible || ticket.id} autoasignado correctamente a tu bandeja de atención.`,
+      });
+    } catch (error) {
+      setNotificacion({
+        tipo: 'error',
+        mensaje: error.message || 'No se pudo autoasignar el ticket.',
+      });
+    } finally {
+      setAutoasignandoId(null);
+    }
   };
 
   const masAtrasado = ticketsVencidos[0];
 
   return (
     <div className="cola-contenedor">
-      {notificacion && (
-        <div className={`notificacion-banner notificacion-${notificacion.tipo}`}>
-          <span>{notificacion.mensaje}</span>
-          <button
-            type="button"
-            className="btn-cerrar-modal"
-            style={{ fontSize: '16px' }}
-            onClick={() => setNotificacion(null)}
-          >
-            ×
-          </button>
+      {(notificacion || errorCarga) && (
+        <div className={`notificacion-banner notificacion-${notificacion?.tipo || 'error'}`}>
+          <span>{notificacion?.mensaje || errorCarga}</span>
+          {notificacion && (
+            <button
+              type="button"
+              className="btn-cerrar-modal"
+              style={{ fontSize: '16px' }}
+              onClick={() => setNotificacion(null)}
+            >
+              ×
+            </button>
+          )}
         </div>
       )}
 
@@ -299,10 +309,16 @@ const MiBandeja = () => {
         </div>
       </div>
 
-      <TablaBandejaTecnico
-        tickets={misTicketsFiltrados}
-        onAbrirBitacora={(id) => navigate(`/tecnico/ticket/${id}`)}
-      />
+      {cargando ? (
+        <div className="catalogo-vacio-caja">
+          <p className="catalogo-vacio-desc">Cargando tu bandeja desde el servidor...</p>
+        </div>
+      ) : (
+        <TablaBandejaTecnico
+          tickets={misTicketsFiltrados}
+          onAbrirBitacora={(id) => navigate(`/tecnico/ticket/${id}`)}
+        />
+      )}
 
       {masAtrasado && (
         <div className="bandeja-alerta-retraso">
@@ -315,7 +331,7 @@ const MiBandeja = () => {
               :{' '}
             </strong>
             <span>
-              {masAtrasado.id} lleva {formatearDuracion(masAtrasado.plazo.minutosRetraso)} de retraso.
+              {masAtrasado.codigoVisible} lleva {formatearDuracion(masAtrasado.plazo.minutosRetraso)} de retraso.
               Atiéndelo o cámbialo a En espera con motivo.
             </span>
           </div>

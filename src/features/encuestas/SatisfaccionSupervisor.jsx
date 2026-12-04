@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Boton from '../../components/common/Boton';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useTickets } from '../../context/TicketsContext';
 import { useEncuestas } from './ContextoEncuestas';
 import EstadoVacio from './EstadoVacio';
@@ -14,6 +15,8 @@ import {
   formatearPromedio,
   generarCsvSatisfaccion,
   hallazgosDelPeriodo,
+  listarComentariosApi,
+  obtenerMetricasSatisfaccionApi,
   periodoCompleto,
   PERIODOS_RAPIDOS,
   periodoUltimosDias,
@@ -35,20 +38,110 @@ const descargarArchivo = (nombre, contenido) => {
 
 // Vista 6.3: promedios de satisfacción por técnico y comentarios recibidos en un periodo
 export default function SatisfaccionSupervisor() {
-  const { tickets } = useTickets();
+  const { categorias } = useCatalogo();
+  const { tickets, usuariosPorId } = useTickets();
   const { encuestas, ahora, notificar } = useEncuestas();
-  const [periodo, setPeriodo] = useState(() => periodoCompleto(encuestas, ahora));
+  const [periodo, setPeriodo] = useState(() => periodoUltimosDias(30, ahora));
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [borrador, setBorrador] = useState(periodo);
   const [erroresPeriodo, setErroresPeriodo] = useState({});
   const [filtroPuntaje, setFiltroPuntaje] = useState('todos');
 
+  const [metricasApi, setMetricasApi] = useState(null);
+  const [comentariosApi, setComentariosApi] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState('');
+
+  useEffect(() => {
+    let activo = true;
+    const cargar = async () => {
+      setCargando(true);
+      setErrorCarga('');
+      try {
+        const [datosMetricas, listaComentarios] = await Promise.all([
+          obtenerMetricasSatisfaccionApi({ fechaInicio: periodo.desde, fechaFin: periodo.hasta }),
+          listarComentariosApi({ fechaInicio: periodo.desde, fechaFin: periodo.hasta }),
+        ]);
+        if (!activo) return;
+        setMetricasApi(datosMetricas);
+        setComentariosApi(Array.isArray(listaComentarios) ? listaComentarios : []);
+      } catch (err) {
+        if (!activo) return;
+        setErrorCarga(err.message || 'No se pudieron cargar las métricas de satisfacción.');
+      } finally {
+        if (activo) setCargando(false);
+      }
+    };
+    cargar();
+    return () => {
+      activo = false;
+    };
+  }, [periodo.desde, periodo.hasta]);
+
+  const contextoDatos = { tickets, categorias, usuariosPorId };
+
+  // Fallback calculado si el backend no devuelve agregados precalculados
   const enPeriodo = filtrarPorPeriodo(encuestas, periodo);
-  const resumen = resumenSatisfaccion(enPeriodo);
-  const filas = promediosPorTecnico(enPeriodo, tickets);
-  const hallazgos = hallazgosDelPeriodo(enPeriodo, tickets);
-  const comentarios = comentariosRecibidos(enPeriodo, filtroPuntaje, tickets);
-  const totalComentarios = comentariosRecibidos(enPeriodo, 'todos', tickets).length;
+  const resumenLocal = resumenSatisfaccion(enPeriodo);
+  const filasLocal = promediosPorTecnico(enPeriodo, contextoDatos);
+  const hallazgosLocal = hallazgosDelPeriodo(enPeriodo, contextoDatos);
+
+  const resumen = metricasApi?.resumen
+    ? {
+        respondidas: metricasApi.resumen.respondidas ?? metricasApi.resumen.total ?? 0,
+        tasaRespuesta: metricasApi.resumen.tasaRespuesta ?? 100,
+        promedioGeneral: metricasApi.resumen.promedioGeneral ?? null,
+      }
+    : metricasApi && typeof metricasApi.totalEncuestas === 'number'
+      ? {
+          respondidas: metricasApi.totalEncuestas,
+          tasaRespuesta: metricasApi.tasaRespuesta ?? 100,
+          promedioGeneral:
+            metricasApi.promedioGeneral !== null && metricasApi.promedioGeneral !== undefined
+              ? Number(metricasApi.promedioGeneral)
+              : null,
+        }
+      : resumenLocal;
+
+  const filas = Array.isArray(metricasApi?.porTecnico)
+    ? metricasApi.porTecnico.map((item) => {
+        const prom = item.promedio !== undefined ? Number(item.promedio) : Number(item.general ?? 0);
+        return {
+          tecnicoId: item.tecnicoId ?? item.id ?? item.tecnico,
+          tecnico: item.tecnico?.nombre || item.nombreTecnico || item.tecnico || 'Técnico',
+          categoriaPrincipal: item.categoriaPrincipal || item.categoria || 'General',
+          general: Number.isNaN(prom) ? null : prom,
+          aspectos: item.aspectos || {
+            puntajeRapidez: Number.isNaN(prom) ? null : prom,
+            puntajeTrato: Number.isNaN(prom) ? null : prom,
+            puntajeSolucion: Number.isNaN(prom) ? null : prom,
+          },
+          encuestas: Number(item.encuestas ?? item.cantidad ?? item.total ?? 0),
+        };
+      })
+    : filasLocal;
+
+  const hallazgos = metricasApi?.hallazgos || hallazgosLocal;
+
+  // Normalizar comentarios del backend y aplicar filtro de puntaje en memoria
+  const comentariosNormalizados = comentariosApi.length > 0
+    ? comentariosApi
+        .filter((c) => (c.comentario || '').trim().length > 0)
+        .map((c) => ({
+          id: c.id,
+          puntaje: Number(c.calificacion ?? c.puntaje ?? c.puntajeGeneral ?? 0),
+          categoria: c.categoria?.nombre || c.categoriaNombre || c.categoria || 'Sin categoría',
+          tecnico: c.tecnico?.nombre || c.tecnicoNombre || c.tecnico || 'Sin asignar',
+          fecha: c.updatedAt || c.createdAt || c.fecha || c.fechaRespuesta,
+          comentario: (c.comentario || '').trim(),
+        }))
+    : comentariosRecibidos(enPeriodo, 'todos', contextoDatos);
+
+  const filtroActual = FILTROS_PUNTAJE.find((f) => f.valor === filtroPuntaje) || FILTROS_PUNTAJE[0];
+  const comentarios = comentariosNormalizados.filter(
+    (c) => c.puntaje >= filtroActual.min && c.puntaje <= filtroActual.max
+  );
+  const totalComentarios = comentariosNormalizados.length;
   const hoy = diaEnLima(ahora);
 
   const abrirMenu = () => {
@@ -94,7 +187,9 @@ export default function SatisfaccionSupervisor() {
       <div className="enc-cabecera">
         <div>
           <h1 className="enc-titulo">Satisfacción por técnico y categoría</h1>
-          <p className="enc-auxiliar enc-muted enc-meta">{resumenTexto}</p>
+          <p className="enc-auxiliar enc-muted enc-meta">
+            {cargando ? 'Cargando métricas desde el servidor...' : resumenTexto}
+          </p>
         </div>
 
         <div className="enc-acciones-cabecera">
@@ -154,16 +249,24 @@ export default function SatisfaccionSupervisor() {
         </div>
       </div>
 
+      {errorCarga && (
+        <div className="enc-aviso-pendiente" role="alert" style={{ marginBottom: '16px' }}>
+          <span>{errorCarga}</span>
+        </div>
+      )}
+
       <div className="enc-rejilla">
         <section>
           {filas.length === 0 ? (
             <EstadoVacio
-              titulo="No hay encuestas respondidas en este periodo"
-              texto="Amplía el periodo para ver los promedios de satisfacción de los técnicos."
+              titulo={cargando ? 'Cargando resultados...' : 'No hay encuestas respondidas en este periodo'}
+              texto={cargando ? 'Consultando la información al servidor.' : 'Amplía el periodo para ver los promedios de satisfacción de los técnicos.'}
             >
-              <button type="button" className="btn-primario enc-enlace-boton" onClick={() => aplicarPeriodo(periodoCompleto(encuestas, ahora))}>
-                Ver todo el historial
-              </button>
+              {!cargando && (
+                <button type="button" className="btn-primario enc-enlace-boton" onClick={() => aplicarPeriodo(periodoUltimosDias(90, ahora))}>
+                  Ver últimos 90 días
+                </button>
+              )}
             </EstadoVacio>
           ) : (
             <div className="enc-tabla-marco">
@@ -184,7 +287,7 @@ export default function SatisfaccionSupervisor() {
                       <td className="enc-muted">{fila.categoriaPrincipal}</td>
                       <td className="enc-numero"><strong className="enc-puntaje">{formatearPromedio(fila.general)}</strong></td>
                       {ASPECTOS.map(({ campo }) => (
-                        <td key={campo} className="enc-numero">{formatearPromedio(fila.aspectos[campo])}</td>
+                        <td key={campo} className="enc-numero">{formatearPromedio(fila.aspectos?.[campo])}</td>
                       ))}
                       <td className="enc-numero"><strong>{fila.encuestas}</strong></td>
                     </tr>

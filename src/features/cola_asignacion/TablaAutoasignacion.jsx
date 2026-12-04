@@ -36,7 +36,7 @@ const TablaAutoasignacion = ({ ticketsDisponibles, especialidadesNombres, onAuto
             {ticketsDisponibles.map((ticket) => (
               <tr key={ticket.id} className="cola-fila-ticket">
                 <td>
-                  <span className="cola-codigo-mono">{ticket.id}</span>
+                  <span className="cola-codigo-mono">{ticket.codigoVisible || ticket.codigo || ticket.id}</span>
                 </td>
                 <td style={{ fontWeight: 500 }}>{ticket.asunto}</td>
                 <td>{ticket.categoriaNombre}</td>

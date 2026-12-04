@@ -42,7 +42,7 @@ const TablaBandejaTecnico = ({ tickets, onAbrirBitacora }) => {
           return (
             <tr key={ticket.id} className={`cola-fila-ticket ${prioridadClase}`}>
               <td>
-                <span className="cola-codigo-mono">{ticket.id}</span>
+                <span className="cola-codigo-mono">{ticket.codigoVisible || ticket.codigo || ticket.id}</span>
               </td>
               <td style={{ fontWeight: 500 }}>{ticket.asunto}</td>
               <td style={{ color: 'var(--color-text-muted)' }}>{ticket.categoriaNombre}</td>
