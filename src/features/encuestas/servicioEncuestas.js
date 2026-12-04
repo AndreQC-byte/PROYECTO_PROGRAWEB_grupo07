@@ -1,12 +1,5 @@
-// Capa de datos y reglas de negocio de la HU-6 (Encuesta de satisfacción).
-// Lee los tickets, usuarios, categorías y ambientes desde el almacén compartido.
-import {
-  leerEncuestasCompartidas,
-  leerTicketsCompartidos,
-  obtenerAmbientePorIdCompartido,
-  obtenerCategoriaPorIdCompartida,
-  obtenerUsuarioPorIdCompartido,
-} from '../../context/servicioTicketsCompartido';
+// Capa de datos, llamadas API y reglas de negocio de la HU-6 (Encuesta de satisfacción).
+import { apiFetch } from '../../services/api';
 
 const MS_MINUTO = 60 * 1000;
 const MS_DIA = 24 * 60 * MS_MINUTO;
@@ -44,28 +37,83 @@ export const PERIODOS_RAPIDOS = [
   { dias: 90, etiqueta: 'Últimos 90 días' },
 ];
 
-// ---------- Lectura desde el almacén compartido ----------
+// ---------- Llamadas API (HU-6) ----------
 
-export const obtenerEncuestasSemilla = () => leerEncuestasCompartidas();
+export const cargarMisEncuestasApi = async () => {
+  const res = await apiFetch('/encuestas/mis-encuestas');
+  return res?.data || [];
+};
 
-const obtenerTicket = (id, tickets = leerTicketsCompartidos()) =>
-  tickets.find((t) => t.id === id);
+export const crearEncuestaApi = async ({ ticketId, calificacion, comentario }) => {
+  const res = await apiFetch('/encuestas', {
+    method: 'POST',
+    body: JSON.stringify({ ticketId, calificacion, comentario }),
+  });
+  return res?.data || null;
+};
 
-// "Julio César" + "Paredes Soto" → "Julio Paredes Soto" (como en los mockups)
-const nombreCorto = (usuario) =>
-  usuario ? `${usuario.nombres.split(' ')[0]} ${usuario.apellidos}` : 'Usuario desconocido';
+export const actualizarEncuestaApi = async (id, { calificacion, comentario }) => {
+  const res = await apiFetch(`/encuestas/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ calificacion, comentario }),
+  });
+  return res?.data || null;
+};
 
-// Datos del ticket que se muestran junto a la encuesta. La fecha de envío de la encuesta es la del cierre del ticket.
-export const detalleTicketEvaluado = (encuesta, tickets = leerTicketsCompartidos()) => {
+export const obtenerMetricasSatisfaccionApi = async ({ fechaInicio, fechaFin } = {}) => {
+  const params = new URLSearchParams();
+  if (fechaInicio) params.set('fechaInicio', fechaInicio);
+  if (fechaFin) params.set('fechaFin', fechaFin);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`/encuestas/metricas-satisfaccion${qs}`);
+  return res?.data ?? res;
+};
+
+export const listarComentariosApi = async ({ fechaInicio, fechaFin, calificacion } = {}) => {
+  const params = new URLSearchParams();
+  if (fechaInicio) params.set('fechaInicio', fechaInicio);
+  if (fechaFin) params.set('fechaFin', fechaFin);
+  if (calificacion) params.set('calificacion', String(calificacion));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`/encuestas/comentarios${qs}`);
+  return res?.data || [];
+};
+
+// ---------- Helpers puros de dominio ----------
+
+const obtenerTicket = (id, tickets = []) =>
+  tickets.find((t) => String(t.id) === String(id) || t.codigo === id);
+
+const nombreCorto = (usuario) => {
+  if (!usuario) return 'Usuario desconocido';
+  if (usuario.nombres || usuario.apellidos) {
+    const primerNombre = (usuario.nombres || '').split(' ')[0];
+    return `${primerNombre} ${usuario.apellidos || ''}`.trim();
+  }
+  return usuario.nombre || 'Usuario desconocido';
+};
+
+// Datos del ticket que se muestran junto a la encuesta.
+export const detalleTicketEvaluado = (
+  encuesta,
+  { tickets = [], categorias = [], ambientes = [], usuariosPorId = {} } = {}
+) => {
   const ticket = obtenerTicket(encuesta.ticketId, tickets);
+  const categoria = categorias.find((c) => String(c.id) === String(ticket?.categoriaId ?? encuesta.categoriaId));
+  const ambiente = ambientes.find((a) => String(a.id) === String(ticket?.ambienteId));
+  const tecnico = usuariosPorId[String(encuesta.tecnicoId ?? ticket?.tecnicoAsignadoId)];
+
   return {
-    codigo: encuesta.ticketId,
-    asunto: ticket?.asunto || 'Ticket no disponible',
-    categoria: obtenerCategoriaPorIdCompartida(ticket?.categoriaId)?.nombre || 'Sin categoría',
-    ambiente: obtenerAmbientePorIdCompartido(ticket?.ambienteId)?.codigo || 'Sin ambiente',
-    tecnico: nombreCorto(obtenerUsuarioPorIdCompartido(encuesta.tecnicoId)),
+    codigo: encuesta.ticketCodigo || ticket?.codigo || String(encuesta.ticketId),
+    asunto: ticket?.asunto || encuesta.ticketAsunto || 'Ticket no disponible',
+    categoria: categoria?.nombre || encuesta.categoriaNombre || 'Sin categoría',
+    ambiente: ambiente?.codigo || 'Sin ambiente',
+    tecnico: tecnico ? nombreCorto(tecnico) : (encuesta.tecnicoNombre || 'Sin asignar'),
     fechaCierre: encuesta.fechaEnvio,
-    minutosAtencion: ticket ? minutosEntre(ticket.fechaRegistro, encuesta.fechaEnvio) : null,
+    minutosAtencion:
+      ticket?.fechaRegistro && encuesta.fechaEnvio
+        ? minutosEntre(ticket.fechaRegistro, encuesta.fechaEnvio)
+        : null,
   };
 };
 
@@ -82,8 +130,13 @@ export const diaEnLima = (iso) => new Date(iso).toLocaleDateString('en-CA', { ti
 
 // ---------- Reglas de la encuesta ----------
 
-export const plazoRespuesta = (encuesta) => sumarDias(encuesta.fechaEnvio, DIAS_PLAZO);
-export const plazoEdicion = (encuesta) => (encuesta.fechaRespuesta ? sumarDias(encuesta.fechaRespuesta, DIAS_PLAZO) : null);
+export const plazoRespuesta = (encuesta) =>
+  sumarDias(encuesta.fechaEnvio || fechaActual(), DIAS_PLAZO);
+
+export const plazoEdicion = (encuesta) => {
+  if (encuesta.fechaLimiteEdicion) return encuesta.fechaLimiteEdicion;
+  return encuesta.fechaRespuesta ? sumarDias(encuesta.fechaRespuesta, DIAS_PLAZO) : null;
+};
 
 // Una encuesta "Pendiente" pasa a "Vencida" cuando se cumple el plazo sin respuesta
 export const estadoEncuesta = (encuesta, ahora) => {
@@ -92,7 +145,11 @@ export const estadoEncuesta = (encuesta, ahora) => {
 };
 
 export const puedeResponder = (encuesta, ahora) => estadoEncuesta(encuesta, ahora) === 'Pendiente';
-export const puedeEditar = (encuesta, ahora) => encuesta.estado === 'Respondida' && !esPosterior(ahora, plazoEdicion(encuesta));
+export const puedeEditar = (encuesta, ahora) => {
+  if (encuesta.estado !== 'Respondida') return false;
+  const limite = plazoEdicion(encuesta);
+  return limite ? !esPosterior(ahora, limite) : false;
+};
 
 export const validarRespuesta = (respuesta) => {
   const errores = {};
@@ -100,7 +157,7 @@ export const validarRespuesta = (respuesta) => {
   ASPECTOS.forEach(({ campo, error }) => {
     if (!respuesta[campo]) errores[campo] = error;
   });
-  if (respuesta.comentario.trim().length > LIMITE_COMENTARIO) {
+  if ((respuesta.comentario || '').trim().length > LIMITE_COMENTARIO) {
     errores.comentario = `El comentario no puede superar los ${LIMITE_COMENTARIO} caracteres`;
   }
   return errores;
@@ -108,13 +165,15 @@ export const validarRespuesta = (respuesta) => {
 
 // ---------- Vistas del usuario (6.1 y 6.2) ----------
 
-const promedio = (valores) =>
-  valores.length ? Math.round((valores.reduce((suma, v) => suma + v, 0) / valores.length) * 10) / 10 : null;
+const promedio = (valores) => {
+  const validos = valores.filter((v) => typeof v === 'number' && !Number.isNaN(v));
+  return validos.length ? Math.round((validos.reduce((suma, v) => suma + v, 0) / validos.length) * 10) / 10 : null;
+};
 
-const masReciente = (campo) => (a, b) => new Date(b[campo]) - new Date(a[campo]);
+const masReciente = (campo) => (a, b) => new Date(b[campo] || 0) - new Date(a[campo] || 0);
 
 export const resumenUsuario = (encuestas, usuarioId, ahora) => {
-  const propias = encuestas.filter((e) => e.usuarioId === usuarioId);
+  const propias = encuestas.filter((e) => String(e.usuarioId) === String(usuarioId));
   const respondidas = propias.filter((e) => e.estado === 'Respondida').sort(masReciente('fechaRespuesta'));
   const pendientes = propias
     .filter((e) => estadoEncuesta(e, ahora) === 'Pendiente')
@@ -125,9 +184,16 @@ export const resumenUsuario = (encuestas, usuarioId, ahora) => {
 // ---------- Vista del supervisor (6.3) ----------
 
 export const periodoCompleto = (encuestas, ahora) => {
-  const dias = encuestas.map((e) => diaEnLima(e.fechaEnvio)).sort();
+  const dias = encuestas
+    .map((e) => e.fechaEnvio && diaEnLima(e.fechaEnvio))
+    .filter(Boolean)
+    .sort();
   const hoy = diaEnLima(ahora);
-  return { desde: dias[0] && dias[0] < hoy ? dias[0] : hoy, hasta: dias.at(-1) > hoy ? dias.at(-1) : hoy };
+  const haceTreinta = diaEnLima(sumarDias(ahora, -29));
+  return {
+    desde: dias[0] && dias[0] < hoy ? dias[0] : haceTreinta,
+    hasta: dias.at(-1) > hoy ? dias.at(-1) : hoy,
+  };
 };
 
 export const periodoUltimosDias = (dias, ahora) => ({
@@ -145,7 +211,9 @@ export const validarPeriodo = ({ desde, hasta }) => {
 
 export const filtrarPorPeriodo = (encuestas, { desde, hasta }) =>
   encuestas.filter((e) => {
-    const dia = diaEnLima(e.fechaEnvio);
+    const fecha = e.fechaEnvio || e.fechaRespuesta;
+    if (!fecha) return true;
+    const dia = diaEnLima(fecha);
     return dia >= desde && dia <= hasta;
   });
 
@@ -167,25 +235,28 @@ const agruparPor = (lista, clave) =>
     return { ...grupos, [valor]: [...(grupos[valor] || []), item] };
   }, {});
 
-const categoriaDeEncuesta = (encuesta, tickets = leerTicketsCompartidos()) =>
-  obtenerTicket(encuesta.ticketId, tickets)?.categoriaId;
+const categoriaDeEncuesta = (encuesta, tickets = []) =>
+  obtenerTicket(encuesta.ticketId, tickets)?.categoriaId ?? encuesta.categoriaId;
 
-const categoriaPrincipal = (tecnicoId, encuestas, tickets) => {
-  const conteo = agruparPor(encuestas.filter((e) => categoriaDeEncuesta(e, tickets)), (e) =>
-    categoriaDeEncuesta(e, tickets)
+const categoriaPrincipal = (tecnicoId, encuestas, { tickets = [], categorias = [], usuariosPorId = {} } = {}) => {
+  const conteo = agruparPor(
+    encuestas.filter((e) => categoriaDeEncuesta(e, tickets)),
+    (e) => categoriaDeEncuesta(e, tickets)
   );
   const [masFrecuente] = Object.entries(conteo).sort((a, b) => b[1].length - a[1].length);
-  const categoriaId =
-    masFrecuente?.[0] || obtenerUsuarioPorIdCompartido(tecnicoId)?.especialidades?.[0];
-  return obtenerCategoriaPorIdCompartida(categoriaId)?.nombre || 'Sin categoría';
+  const categoriaId = masFrecuente?.[0] || usuariosPorId[String(tecnicoId)]?.especialidades?.[0];
+  return categorias.find((c) => String(c.id) === String(categoriaId))?.nombre || 'Sin categoría';
 };
 
-export const promediosPorTecnico = (encuestas, tickets = leerTicketsCompartidos()) =>
-  Object.entries(agruparPor(soloRespondidas(encuestas), (e) => e.tecnicoId))
+export const promediosPorTecnico = (
+  encuestas,
+  { tickets = [], categorias = [], usuariosPorId = {} } = {}
+) =>
+  Object.entries(agruparPor(soloRespondidas(encuestas), (e) => e.tecnicoId || 'sin-asignar'))
     .map(([tecnicoId, lista]) => ({
       tecnicoId,
-      tecnico: nombreCorto(obtenerUsuarioPorIdCompartido(tecnicoId)),
-      categoriaPrincipal: categoriaPrincipal(tecnicoId, lista, tickets),
+      tecnico: nombreCorto(usuariosPorId[String(tecnicoId)]),
+      categoriaPrincipal: categoriaPrincipal(tecnicoId, lista, { tickets, categorias, usuariosPorId }),
       general: promedio(lista.map((e) => e.puntajeGeneral)),
       aspectos: Object.fromEntries(ASPECTOS.map(({ campo }) => [campo, promedio(lista.map((e) => e[campo]))])),
       encuestas: lista.length,
@@ -195,7 +266,7 @@ export const promediosPorTecnico = (encuestas, tickets = leerTicketsCompartidos(
 const menorPromedio = (opciones) =>
   opciones.filter((o) => o.promedio !== null).sort((a, b) => a.promedio - b.promedio)[0] || null;
 
-export const hallazgosDelPeriodo = (encuestas, tickets = leerTicketsCompartidos()) => {
+export const hallazgosDelPeriodo = (encuestas, { tickets = [], categorias = [] } = {}) => {
   const respondidas = soloRespondidas(encuestas);
   if (respondidas.length === 0) return null;
   const porCategoria = agruparPor(
@@ -205,7 +276,7 @@ export const hallazgosDelPeriodo = (encuestas, tickets = leerTicketsCompartidos(
   return {
     categoria: menorPromedio(
       Object.entries(porCategoria).map(([id, lista]) => ({
-        nombre: obtenerCategoriaPorIdCompartida(id)?.nombre || 'Sin categoría',
+        nombre: categorias.find((c) => String(c.id) === String(id))?.nombre || 'Sin categoría',
         promedio: promedio(lista.map((e) => e.puntajeGeneral)),
       }))
     ),
@@ -218,7 +289,11 @@ export const hallazgosDelPeriodo = (encuestas, tickets = leerTicketsCompartidos(
   };
 };
 
-export const comentariosRecibidos = (encuestas, valorFiltro, tickets = leerTicketsCompartidos()) => {
+export const comentariosRecibidos = (
+  encuestas,
+  valorFiltro,
+  { tickets = [], categorias = [], usuariosPorId = {} } = {}
+) => {
   const filtro = FILTROS_PUNTAJE.find((f) => f.valor === valorFiltro) || FILTROS_PUNTAJE[0];
   return soloRespondidas(encuestas)
     .filter((e) => e.comentario?.trim() && e.puntajeGeneral >= filtro.min && e.puntajeGeneral <= filtro.max)
@@ -226,8 +301,13 @@ export const comentariosRecibidos = (encuestas, valorFiltro, tickets = leerTicke
     .map((e) => ({
       id: e.id,
       puntaje: e.puntajeGeneral,
-      categoria: obtenerCategoriaPorIdCompartida(categoriaDeEncuesta(e, tickets))?.nombre || 'Sin categoría',
-      tecnico: nombreCorto(obtenerUsuarioPorIdCompartido(e.tecnicoId)),
+      categoria:
+        categorias.find((c) => String(c.id) === String(categoriaDeEncuesta(e, tickets)))?.nombre ||
+        e.categoriaNombre ||
+        'Sin categoría',
+      tecnico: usuariosPorId[String(e.tecnicoId)]
+        ? nombreCorto(usuariosPorId[String(e.tecnicoId)])
+        : (e.tecnicoNombre || 'Usuario desconocido'),
       fecha: e.fechaRespuesta,
       comentario: e.comentario.trim(),
     }));
@@ -244,11 +324,11 @@ const celdaCsv = (valor) => `"${String(valor ?? '').replace(/"/g, '""')}"`;
 export const generarCsvSatisfaccion = (filas, periodo) => {
   const encabezado = ['Técnico', 'Categoría principal', 'General', ...ASPECTOS.map((a) => a.corto), 'Encuestas'];
   const lineas = filas.map((f) =>
-    [f.tecnico, f.categoriaPrincipal, formatearPromedio(f.general), ...ASPECTOS.map((a) => formatearPromedio(f.aspectos[a.campo])), f.encuestas]
+    [f.tecnico, f.categoriaPrincipal, formatearPromedio(f.general), ...ASPECTOS.map((a) => formatearPromedio(f.aspectos?.[a.campo])), f.encuestas]
       .map(celdaCsv)
       .join(',')
   );
-  return '﻿' + [
+  return '\uFEFF' + [
     celdaCsv(`Periodo: ${formatearDia(periodo.desde)} - ${formatearDia(periodo.hasta)}`),
     encabezado.map(celdaCsv).join(','),
     ...lineas,
@@ -257,10 +337,13 @@ export const generarCsvSatisfaccion = (filas, periodo) => {
 
 export const plural = (cantidad, singular, varios) => `${cantidad} ${cantidad === 1 ? singular : varios}`;
 
-export const formatearPromedio = (valor) => (valor === null || valor === undefined ? '—' : valor.toFixed(1));
+export const formatearPromedio = (valor) =>
+  valor === null || valor === undefined || Number.isNaN(Number(valor)) ? '—' : Number(valor).toFixed(1);
 
 export const formatearFecha = (iso) =>
-  new Date(iso).toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: ZONA_HORARIA });
+  iso
+    ? new Date(iso).toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: ZONA_HORARIA })
+    : '—';
 
 export const formatearDia = (dia) => dia.split('-').reverse().join('/');
 

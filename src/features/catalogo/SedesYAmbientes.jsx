@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import * as servicioCatalogo from './servicioCatalogo';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useTickets } from '../../context/TicketsContext';
 import ModalNuevoAmbiente from './ModalNuevoAmbiente';
 
@@ -7,18 +8,16 @@ const FILAS_POR_PAGINA = 10;
 
 const SedesYAmbientes = () => {
   const { tickets } = useTickets();
-  const [ambientes, setAmbientes] = useState(() => servicioCatalogo.obtenerAmbientes());
+  const { ambientes, cargando, crearAmbiente } = useCatalogo();
   const [mostrarModal, setMostrarModal] = useState(false);
   const [notificacion, setNotificacion] = useState(null);
 
-  // Filtros (Mockup 2.3)
   const [busqueda, setBusqueda] = useState('');
   const [filtroSede, setFiltroSede] = useState('Monterrico');
   const [filtroPabellon, setFiltroPabellon] = useState('');
   const [filtroTipo, setFiltroTipo] = useState('');
   const [paginaActual, setPaginaActual] = useState(1);
 
-  // Obtener lista única de pabellones y tipos para los selects
   const pabellonesDisponibles = useMemo(() => {
     const setPab = new Set(ambientes.map((a) => a.pabellon).filter(Boolean));
     return Array.from(setPab).sort();
@@ -29,7 +28,6 @@ const SedesYAmbientes = () => {
     return Array.from(setTipos).sort();
   }, [ambientes]);
 
-  // Filtrado de ambientes
   const ambientesFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return ambientes.filter((amb) => {
@@ -45,7 +43,6 @@ const SedesYAmbientes = () => {
     });
   }, [ambientes, busqueda, filtroSede, filtroPabellon, filtroTipo]);
 
-  // Paginación
   const totalPaginas = Math.ceil(ambientesFiltrados.length / FILAS_POR_PAGINA) || 1;
   const ambientesPaginados = useMemo(() => {
     const inicio = (paginaActual - 1) * FILAS_POR_PAGINA;
@@ -64,19 +61,24 @@ const SedesYAmbientes = () => {
     setPaginaActual(1);
   };
 
-  const guardarNuevoAmbiente = (datosAmbiente) => {
-    const nuevo = servicioCatalogo.crearAmbiente(datosAmbiente);
-    setAmbientes(servicioCatalogo.obtenerAmbientes());
-    setMostrarModal(false);
-    setNotificacion({
-      tipo: 'exito',
-      mensaje: `Ambiente "${nuevo.codigo}" creado correctamente.`,
-    });
+  const guardarNuevoAmbiente = async (datosAmbiente) => {
+    try {
+      const nuevo = await crearAmbiente(datosAmbiente);
+      setMostrarModal(false);
+      setNotificacion({
+        tipo: 'exito',
+        mensaje: `Ambiente "${nuevo.codigo}" creado correctamente.`,
+      });
+    } catch (error) {
+      setNotificacion({
+        tipo: 'error',
+        mensaje: error.message || 'No se pudo crear el ambiente.',
+      });
+    }
   };
 
   return (
     <div className="catalogo-contenedor">
-      {/* Banner de notificación */}
       {notificacion && (
         <div className={`notificacion-banner notificacion-${notificacion.tipo}`}>
           <span>{notificacion.mensaje}</span>
@@ -91,7 +93,6 @@ const SedesYAmbientes = () => {
         </div>
       )}
 
-      {/* Cabecera (Mockup 2.3) */}
       <div className="catalogo-cabecera">
         <div className="catalogo-titulo-seccion">
           <h1>Sedes y ambientes</h1>
@@ -110,7 +111,6 @@ const SedesYAmbientes = () => {
         </div>
       </div>
 
-      {/* Barra de Filtros (Mockup 2.3) */}
       <div className="catalogo-filtros-barra">
         <input
           type="text"
@@ -178,8 +178,11 @@ const SedesYAmbientes = () => {
         )}
       </div>
 
-      {/* Tabla de Ambientes (Mockup 2.3) */}
-      {ambientesFiltrados.length === 0 ? (
+      {cargando ? (
+        <div className="catalogo-vacio-caja">
+          <p className="catalogo-vacio-desc">Cargando ambientes desde el servidor...</p>
+        </div>
+      ) : ambientesFiltrados.length === 0 ? (
         <div className="catalogo-vacio-caja">
           <div className="catalogo-vacio-icono">🏛️</div>
           <div className="catalogo-vacio-titulo">No hay ambientes con estos filtros</div>
@@ -239,7 +242,6 @@ const SedesYAmbientes = () => {
             </tbody>
           </table>
 
-          {/* Paginación (Mockup 2.3) */}
           <div className="catalogo-paginacion">
             <span>
               Mostrando {ambientesPaginados.length} de {ambientesFiltrados.length} ambientes (total: {ambientes.length})
@@ -276,7 +278,6 @@ const SedesYAmbientes = () => {
         </>
       )}
 
-      {/* Modal Nuevo Ambiente (Mockup 15) */}
       {mostrarModal && (
         <ModalNuevoAmbiente
           onCerrar={() => setMostrarModal(false)}

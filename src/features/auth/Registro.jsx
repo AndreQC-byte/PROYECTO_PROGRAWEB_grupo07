@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import Boton from '../../components/common/Boton';
 import { useAuth } from '../../context/AuthContext';
 import CampoFormulario from './CampoFormulario';
-import { UNIDADES, VINCULOS, correoDisponible, registrarUsuario } from './servicioAuth';
+import { UNIDADES, VINCULOS, registrarUsuarioApi } from './servicioAuth';
 import {
   validarNombre,
   validarCorreoInstitucional,
@@ -11,8 +11,6 @@ import {
   validarContrasena,
   validarConfirmacion,
 } from './validaciones';
-
-const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
 
 const VALORES_INICIALES = {
   nombres: '',
@@ -27,22 +25,21 @@ const VALORES_INICIALES = {
 };
 
 export default function Registro() {
-  const { iniciarSesion } = useAuth();
+  const { establecerSesion } = useAuth();
   const navegar = useNavigate();
 
   const [valores, setValores] = useState(VALORES_INICIALES);
   const [tocados, setTocados] = useState({});
   const [intentoEnvio, setIntentoEnvio] = useState(false);
   const [cargando, setCargando] = useState(false);
-  const [aviso, setAviso] = useState(null); // { tipo: 'error' | 'exito', texto }
+  const [aviso, setAviso] = useState(null);
+  const [errorCorreoServidor, setErrorCorreoServidor] = useState('');
 
-  // Los errores se calculan a partir de los valores actuales
+  // Los errores de formato se validan en línea; la disponibilidad real la valida PostgreSQL
   const errores = {
     nombres: validarNombre(valores.nombres, 'El nombre es obligatorio'),
     apellidos: validarNombre(valores.apellidos, 'Los apellidos son obligatorios'),
-    correo:
-      validarCorreoInstitucional(valores.correo) ||
-      (correoDisponible(valores.correo) ? '' : 'Este correo ya está registrado'),
+    correo: validarCorreoInstitucional(valores.correo) || errorCorreoServidor,
     telefono: validarTelefono(valores.telefono),
     contrasena: validarContrasena(valores.contrasena),
     confirmar: validarConfirmacion(valores.contrasena, valores.confirmar),
@@ -51,13 +48,13 @@ export default function Registro() {
     terminos: valores.terminos ? '' : 'Debes aceptar los términos y la política de privacidad',
   };
 
-  // Un error se muestra cuando el campo ya fue visitado o se intentó enviar el formulario
   const errorVisible = (campo) =>
     !cargando && (tocados[campo] || intentoEnvio) ? errores[campo] : '';
   const claseInput = (campo) => `auth-input ${errorVisible(campo) ? 'auth-input--error' : ''}`;
 
   const cambiar = (campo) => (evento) => {
     const valor = evento.target.type === 'checkbox' ? evento.target.checked : evento.target.value;
+    if (campo === 'correo') setErrorCorreoServidor('');
     setValores((previos) => ({ ...previos, [campo]: valor }));
   };
 
@@ -70,26 +67,27 @@ export default function Registro() {
   const enviar = async (evento) => {
     evento.preventDefault();
     setAviso(null);
+    setErrorCorreoServidor('');
     setIntentoEnvio(true);
     if (Object.values(errores).some(Boolean)) return;
 
     setCargando(true);
-    await esperar(600); // simula el tiempo de creación de la cuenta
-    const resultado = registrarUsuario(valores);
+    const resultado = await registrarUsuarioApi(valores);
 
     if (!resultado.ok) {
       setCargando(false);
       setAviso({ tipo: 'error', texto: resultado.mensaje });
+      if (resultado.tipo === 'correo') {
+        setErrorCorreoServidor(resultado.mensaje);
+      }
       return;
     }
 
-    // La cuenta queda activa al instante y se inicia sesión con ella
-    iniciarSesion(valores.correo, valores.contrasena, false);
+    establecerSesion(resultado.token, resultado.usuario, false);
     setAviso({
       tipo: 'exito',
       texto: `Cuenta creada. Te damos la bienvenida, ${resultado.usuario.nombres}.`,
     });
-    await esperar(1000);
     navegar('/dashboard', { replace: true });
   };
 

@@ -3,8 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import Boton from '../../components/common/Boton';
 import { useAuth } from '../../context/AuthContext';
 
-const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
-
 // Tipo de resultado del servicio -> variante visual de la alerta
 const VARIANTE_AVISO = {
   credenciales: 'error',
@@ -49,8 +47,7 @@ export default function Login() {
     if (Object.keys(nuevos).length > 0) return;
 
     setCargando(true);
-    await esperar(600); // simula el tiempo de validación de la sesión
-    const resultado = iniciarSesion(correo, contrasena, recordar);
+    const resultado = await iniciarSesion(correo, contrasena, recordar);
 
     if (!resultado.ok) {
       setCargando(false);
@@ -62,7 +59,6 @@ export default function Login() {
     }
 
     setAviso({ tipo: 'exito', texto: resultado.mensajeBienvenida });
-    await esperar(1500);
     // /dashboard redirige a la vista principal según el rol
     navegar('/dashboard', { replace: true });
   };

@@ -1,17 +1,4 @@
-import db from '../data/db.json';
-import {
-  obtenerCategorias as obtenerCategoriasCatalogo,
-  obtenerSubcategorias as obtenerSubcategoriasCatalogo,
-  obtenerAmbientes as obtenerAmbientesCatalogo,
-} from '../features/catalogo/servicioCatalogo';
-
-export const CLAVE_TICKETS = 'mesaAyuda.tickets';
-export const CLAVE_HISTORIALES = 'mesaAyuda.historiales';
-export const CLAVE_ENCUESTAS = 'mesaAyuda.encuestas';
-
-// Claves legadas de versiones anteriores para migrar datos sin perder registros previos
-const CLAVE_TICKETS_LEGADA = 'mesaAyuda.cola.tickets';
-const CLAVE_HISTORIALES_LEGADA = 'mesaAyuda.atencion.historiales';
+import { normalizarUsuario } from '../features/auth/servicioAuth';
 
 export const ESTADOS_TERMINADOS = ['Resuelto', 'Cerrado'];
 export const ESTADOS_ACTIVOS = ['Abierto', 'Reabierto', 'En atención', 'En espera'];
@@ -41,117 +28,57 @@ export const esTerminado = (estado) => ESTADOS_TERMINADOS.includes(estado);
 export const puedeCancelar = (ticket) =>
   Boolean(ticket) && ticket.estado === 'Abierto' && !ticket.tecnicoAsignadoId;
 
-// ---------- Persistencia compartida en localStorage ----------
+// ---------- Normalizadores entre respuestas del API (Sequelize) y el Frontend ----------
 
-const clonarTicketsSemilla = () =>
-  (db.tickets || []).map((t) => ({ ...t, bitacora: [...(t.bitacora || [])] }));
+export const normalizarTicketApi = (t) => {
+  if (!t) return null;
+  const tecnicoAsignadoId = t.tecnicoAsignadoId ?? t.tecnicoId ?? t.tecnico?.id ?? null;
+  const bitacora = Array.isArray(t.bitacora) ? t.bitacora : Array.isArray(t.entradasBitacora) ? t.entradasBitacora : [];
+  const historiales = Array.isArray(t.historiales) ? t.historiales : Array.isArray(t.historial) ? t.historial : null;
 
-const clonarEncuestasSemilla = () =>
-  (db.encuestas || []).map((e) => ({ ...e }));
-
-export const leerTicketsCompartidos = () => {
-  try {
-    const raw = localStorage.getItem(CLAVE_TICKETS) || localStorage.getItem(CLAVE_TICKETS_LEGADA);
-    if (!raw) return clonarTicketsSemilla();
-    const parseados = JSON.parse(raw);
-    return Array.isArray(parseados) && parseados.length > 0 ? parseados : clonarTicketsSemilla();
-  } catch {
-    return clonarTicketsSemilla();
-  }
+  return {
+    ...t,
+    id: t.id,
+    codigo: t.codigo || (typeof t.id === 'string' ? t.id : `TCK-${String(t.id).padStart(5, '0')}`),
+    usuarioId: t.usuarioId ?? t.creador?.id ?? t.usuario?.id,
+    categoriaId: t.categoriaId ?? t.categoria?.id,
+    subcategoriaId: t.subcategoriaId ?? t.subcategoria?.id,
+    ambienteId: t.ambienteId ?? t.ambiente?.id,
+    tecnicoAsignadoId,
+    tecnicoId: tecnicoAsignadoId,
+    fechaRegistro: t.fechaRegistro || t.createdAt || new Date().toISOString(),
+    tiempoEsperadoHoras: Number(t.tiempoEsperadoHoras || t.subcategoria?.tiempoEsperadoHoras || 24),
+    creador: t.creador ? normalizarUsuario(t.creador) : t.usuario ? normalizarUsuario(t.usuario) : null,
+    tecnico: t.tecnico ? normalizarUsuario(t.tecnico) : t.tecnicoAsignado ? normalizarUsuario(t.tecnicoAsignado) : null,
+    bitacora,
+    historiales,
+  };
 };
 
-export const guardarTicketsCompartidos = (tickets) => {
-  try {
-    localStorage.setItem(CLAVE_TICKETS, JSON.stringify(tickets));
-  } catch (err) {
-    console.error('Error al guardar tickets en localStorage:', err);
-  }
+export const normalizarEncuestaApi = (e) => {
+  if (!e) return null;
+  const calificacion = e.puntajeGeneral ?? e.calificacion ?? null;
+  const respondida = Boolean(calificacion !== null && calificacion !== undefined) || e.estado === 'Respondida';
+  return {
+    ...e,
+    id: e.id,
+    ticketId: e.ticketId ?? e.ticket?.id,
+    ticketCodigo: e.ticket?.codigo || (typeof e.ticketId === 'string' ? e.ticketId : e.ticketId ? `TCK-${String(e.ticketId).padStart(5, '0')}` : ''),
+    usuarioId: e.usuarioId ?? e.usuario?.id,
+    tecnicoId: e.tecnicoId ?? e.tecnico?.id ?? e.ticket?.tecnicoId ?? e.ticket?.tecnicoAsignadoId ?? null,
+    categoriaId: e.categoriaId ?? e.ticket?.categoriaId ?? null,
+    calificacion,
+    puntajeGeneral: calificacion,
+    puntajeRapidez: e.puntajeRapidez ?? calificacion,
+    puntajeTrato: e.puntajeTrato ?? calificacion,
+    puntajeSolucion: e.puntajeSolucion ?? calificacion,
+    comentario: e.comentario || '',
+    estado: respondida ? 'Respondida' : 'Pendiente',
+    fechaEnvio: e.fechaEnvio || e.ticket?.fechaCierre || e.createdAt || new Date().toISOString(),
+    fechaRespuesta: e.fechaRespuesta || (respondida ? e.createdAt : null),
+    fechaLimiteEdicion: e.fechaLimiteEdicion || null,
+  };
 };
-
-export const leerHistorialesCompartidos = () => {
-  try {
-    const raw =
-      localStorage.getItem(CLAVE_HISTORIALES) || localStorage.getItem(CLAVE_HISTORIALES_LEGADA);
-    return raw ? JSON.parse(raw) || {} : {};
-  } catch {
-    return {};
-  }
-};
-
-export const guardarHistorialesCompartidos = (historiales) => {
-  try {
-    localStorage.setItem(CLAVE_HISTORIALES, JSON.stringify(historiales));
-  } catch (err) {
-    console.error('Error al guardar historiales en localStorage:', err);
-  }
-};
-
-export const leerEncuestasCompartidas = () => {
-  try {
-    const raw = localStorage.getItem(CLAVE_ENCUESTAS);
-    if (!raw) return clonarEncuestasSemilla();
-    const parseadas = JSON.parse(raw);
-    return Array.isArray(parseadas) && parseadas.length > 0 ? parseadas : clonarEncuestasSemilla();
-  } catch {
-    return clonarEncuestasSemilla();
-  }
-};
-
-export const guardarEncuestasCompartidas = (encuestas) => {
-  try {
-    localStorage.setItem(CLAVE_ENCUESTAS, JSON.stringify(encuestas));
-  } catch (err) {
-    console.error('Error al guardar encuestas en localStorage:', err);
-  }
-};
-
-// ---------- Lectura de entidades maestras desde servicios ----------
-
-export const leerUsuariosCombinados = () => {
-  const semilla = db.usuarios || [];
-  let guardados = {};
-  try {
-    guardados = JSON.parse(localStorage.getItem('mesaAyuda.usuarios')) || {};
-  } catch {
-    guardados = {};
-  }
-
-  const lista = semilla.map((u) => ({ ...(guardados[u.id] ?? u) }));
-  Object.values(guardados).forEach((u) => {
-    if (!lista.some((x) => x.id === u.id)) lista.push({ ...u });
-  });
-
-  // Incluir técnicos actualizados en catálogo si existen
-  try {
-    const tecnicosCatalogo = JSON.parse(localStorage.getItem('mesaAyuda.catalogo.tecnicos'));
-    if (Array.isArray(tecnicosCatalogo)) {
-      tecnicosCatalogo.forEach((tec) => {
-        const idx = lista.findIndex((u) => u.id === tec.id);
-        if (idx >= 0) {
-          lista[idx] = { ...lista[idx], ...tec };
-        } else {
-          lista.push({ ...tec });
-        }
-      });
-    }
-  } catch {
-    // Sin cambios de catálogo
-  }
-
-  return lista;
-};
-
-export const obtenerUsuarioPorIdCompartido = (id) =>
-  leerUsuariosCombinados().find((u) => u.id === id) || null;
-
-export const obtenerCategoriaPorIdCompartida = (id) =>
-  obtenerCategoriasCatalogo().find((c) => c.id === id) || null;
-
-export const obtenerSubcategoriaPorIdCompartida = (id) =>
-  obtenerSubcategoriasCatalogo().find((s) => s.id === id) || null;
-
-export const obtenerAmbientePorIdCompartido = (id) =>
-  obtenerAmbientesCatalogo().find((a) => a.id === id) || null;
 
 // ---------- Formato de fechas y duraciones ----------
 
@@ -214,6 +141,10 @@ export const formatearDia = (iso) => {
 // ---------- Historial de estados ----------
 
 export const construirHistorialInicial = (ticket, encuestas = []) => {
+  if (Array.isArray(ticket.historiales) && ticket.historiales.length > 0) {
+    return ticket.historiales;
+  }
+
   const eventos = [
     {
       estado: 'Abierto',
@@ -233,7 +164,9 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
   }
 
   if (ticket.estado !== 'Abierto' && ticket.estado !== 'Cancelado') {
-    const primera = (ticket.bitacora || []).find((b) => b.autorId === ticket.tecnicoAsignadoId);
+    const primera = (ticket.bitacora || []).find(
+      (b) => String(b.autorId) === String(ticket.tecnicoAsignadoId)
+    );
     eventos.push({
       estado: 'En atención',
       fecha: primera?.fecha || ticket.fechaAsignacion || ticket.fechaRegistro,
@@ -260,12 +193,12 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       detalle: '',
     });
   } else if (ticket.estado === 'Cerrado') {
-    const encuesta = encuestas.find((e) => e.ticketId === ticket.id);
+    const encuesta = encuestas.find((e) => String(e.ticketId) === String(ticket.id));
     eventos.push({
       estado: 'Cerrado',
       fecha: ticket.fechaCierre || encuesta?.fechaEnvio || ticket.fechaAsignacion || ticket.fechaRegistro,
       autorId: ticket.tecnicoAsignadoId,
-      detalle: 'encuesta enviada al usuario',
+      detalle: 'encuesta habilitada para el usuario',
     });
   } else if (ticket.estado === 'Reabierto') {
     eventos.push({
@@ -284,21 +217,6 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
   }
 
   return eventos;
-};
-
-export const obtenerHistorialTicket = (ticket, guardados = leerHistorialesCompartidos(), encuestas = []) => {
-  const eventos = guardados?.[ticket.id];
-  const ultimo = eventos?.[eventos.length - 1];
-  return ultimo && ultimo.estado === ticket.estado
-    ? eventos
-    : construirHistorialInicial(ticket, encuestas);
-};
-
-export const inicializarHistoriales = (tickets, encuestas = []) => {
-  const guardados = leerHistorialesCompartidos();
-  return Object.fromEntries(
-    tickets.map((t) => [t.id, obtenerHistorialTicket(t, guardados, encuestas)])
-  );
 };
 
 // ---------- Cálculo unificado de tiempos y plazos (SLA) ----------
@@ -335,9 +253,7 @@ const buscarUltimoEvento = (eventos = [], estadoBuscado) => {
 
 export const minutosDeAtencion = (ticket, eventos = [], ahora = new Date().toISOString()) => {
   const terminado = ticket.estado === 'Cerrado' || ticket.estado === 'Cancelado';
-  const eventoFin = terminado
-    ? buscarUltimoEvento(eventos, ticket.estado)
-    : null;
+  const eventoFin = terminado ? buscarUltimoEvento(eventos, ticket.estado) : null;
   const fin = eventoFin?.fecha || (ticket.estado === 'Cerrado' ? ticket.fechaCierre : null) || ahora;
   return Math.max(0, minutosEntre(ticket.fechaRegistro, fin) - minutosEnEspera(eventos, fin));
 };
@@ -423,103 +339,3 @@ export const calcularEstadoPlazo = (ticket, eventos = [], ahora = new Date().toI
     texto: `Vence en ${formatearDuracion(minutosRestantes)}`,
   };
 };
-
-// ---------- Transformaciones puras de tickets, historiales y encuestas ----------
-
-export const generarSiguienteCodigoTicket = (tickets) => {
-  const ultimo = Math.max(0, ...tickets.map((t) => Number(String(t.id).slice(-5)) || 0));
-  return `TCK-2026-${String(ultimo + 1).padStart(5, '0')}`;
-};
-
-export const generarSiguienteIdEncuesta = (encuestas) => {
-  const ultimo = Math.max(0, ...encuestas.map((e) => Number(String(e.id).replace('ENC-', '')) || 0));
-  return `ENC-${String(ultimo + 1).padStart(3, '0')}`;
-};
-
-export const construirTicketNuevo = (tickets, datos, momento = new Date().toISOString()) => {
-  const categoria = obtenerCategoriasCatalogo().find((c) => c.id === datos.categoriaId);
-  const subcategoria = obtenerSubcategoriasCatalogo().find((s) => s.id === datos.subcategoriaId);
-
-  if (!datos.usuarioId || !categoria || !subcategoria) {
-    throw new Error('No se pudo registrar el ticket: faltan datos obligatorios.');
-  }
-  if (categoria.estado !== 'Activa' || subcategoria.estado !== 'Activa') {
-    throw new Error('La categoría o subcategoría seleccionada se encuentra desactivada.');
-  }
-
-  return {
-    id: generarSiguienteCodigoTicket(tickets),
-    asunto: datos.asunto.trim(),
-    descripcion: datos.descripcion.trim(),
-    usuarioId: datos.usuarioId,
-    categoriaId: datos.categoriaId,
-    subcategoriaId: datos.subcategoriaId,
-    ambienteId: datos.ambienteId,
-    tecnicoAsignadoId: null,
-    prioridad: subcategoria.prioridadDefecto || 'Media',
-    estado: 'Abierto',
-    fechaRegistro: momento,
-    fechaAsignacion: null,
-    tiempoEsperadoHoras: subcategoria.tiempoEsperadoHoras || 4,
-    bitacora: [],
-    evidencia: datos.evidencia || null,
-  };
-};
-
-export const validarReaperturaTicket = (ticket, encuestas, motivo) => {
-  const motivoLimpio = motivo.trim();
-  if (!motivoLimpio) return { ok: false, mensaje: 'El motivo de reapertura es obligatorio.' };
-  if (!ticket) return { ok: false, mensaje: 'No se encontró el ticket.' };
-  if (!ESTADOS_TERMINADOS.includes(ticket.estado)) {
-    return { ok: false, mensaje: 'Solo se pueden reabrir tickets resueltos o cerrados.' };
-  }
-  const encuesta = encuestas.find((e) => e.ticketId === ticket.id);
-  const cierre = ticket.fechaCierre || encuesta?.fechaEnvio;
-  if (cierre && Date.now() > new Date(cierre).getTime() + DIAS_PLAZO_ENCUESTA * MS_DIA) {
-    return { ok: false, mensaje: 'El plazo de 7 días para reabrir este ticket ya venció.' };
-  }
-  return { ok: true, motivoLimpio };
-};
-
-export const aplicarAsignacionEnTickets = (
-  tickets,
-  ticketIds,
-  tecnicoId,
-  nota,
-  motivoReasignacion,
-  supervisorId,
-  momento
-) => {
-  const tecnico = leerUsuariosCombinados().find((u) => u.id === tecnicoId);
-  const nombreTecnico = tecnico ? `${tecnico.nombres} ${tecnico.apellidos}` : 'Técnico';
-
-  const ticketsActualizados = tickets.map((t) => {
-    if (!ticketIds.includes(t.id)) return t;
-    const yaTeniaTecnico = t.tecnicoAsignadoId && t.tecnicoAsignadoId !== 'Sin asignar';
-    let mensajeBitacora = `Asignado a ${nombreTecnico}.`;
-    if (yaTeniaTecnico && motivoReasignacion) {
-      mensajeBitacora = `Reasignado a ${nombreTecnico}. Motivo: ${motivoReasignacion}.`;
-    }
-    if (nota.trim()) mensajeBitacora += ` Nota: ${nota.trim()}`;
-
-    const entrada = {
-      id: `BIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      autorId: supervisorId,
-      fecha: momento,
-      tipo: 'Comentario Público',
-      mensaje: mensajeBitacora,
-    };
-
-    const nuevoEstado = t.estado === 'Abierto' || t.estado === 'Reabierto' ? 'En atención' : t.estado;
-    return {
-      ...t,
-      tecnicoAsignadoId: tecnicoId,
-      estado: nuevoEstado,
-      fechaAsignacion: momento,
-      bitacora: [...(t.bitacora || []), entrada],
-    };
-  });
-
-  return { ticketsActualizados, nombreTecnico };
-};
-

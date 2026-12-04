@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import "../../styles/registro.css";
 import EtiquetaPrioridad from "../../components/common/EtiquetaPrioridad";
 import { useAuth } from "../../context/AuthContext";
+import { useCatalogo } from "../../context/CatalogoContext";
 import { useTickets } from "../../context/TicketsContext";
 import {
     obtenerCategoriasActivas,
@@ -12,11 +13,7 @@ import {
     buscarDuplicado,
     minutosDesde,
 } from "./servicioTickets";
-import {
-    obtenerAmbiente,
-    obtenerCategoria,
-    formatearDuracion,
-} from "../atencion_cierre_tickets/servicioAtencion";
+import { formatearDuracion } from "../atencion_cierre_tickets/servicioAtencion";
 
 const recomendaciones = [
     "El código del ambiente tal como aparece en la puerta.",
@@ -29,14 +26,18 @@ const recomendaciones = [
 function NuevoTicket() {
     const navigate = useNavigate();
     const { usuario } = useAuth();
+    const {
+        categorias: todasCategorias,
+        subcategorias: todasSubcategorias,
+        ambientes,
+        cargando: cargandoCatalogo,
+    } = useCatalogo();
     const { tickets, ahora, registrarTicket } = useTickets();
 
-    const categorias = obtenerCategoriasActivas();
+    const categorias = obtenerCategoriasActivas(todasCategorias);
 
-    const [categoriaId, setCategoriaId] = useState(categorias[0]?.id || "");
-    const [subcategoriaId, setSubcategoriaId] = useState(
-        obtenerSubcategoriasDe(categorias[0]?.id || "")[0]?.id || ""
-    );
+    const [categoriaId, setCategoriaId] = useState("");
+    const [subcategoriaId, setSubcategoriaId] = useState("");
     const [ambiente, setAmbiente] = useState("");
     const [asunto, setAsunto] = useState("");
     const [descripcion, setDescripcion] = useState("");
@@ -44,17 +45,25 @@ function NuevoTicket() {
     const [errorRegistro, setErrorRegistro] = useState("");
     const [evidencia, setEvidencia] = useState(null);
     const [errorEvidencia, setErrorEvidencia] = useState("");
+    const [enviando, setEnviando] = useState(false);
 
-    const subcategorias = obtenerSubcategoriasDe(categoriaId);
-    const subcategoria = subcategorias.find((s) => s.id === subcategoriaId);
-    const ambienteEncontrado = ambiente.trim() ? buscarAmbientePorCodigo(ambiente) : null;
+    const categoriaActualId = categoriaId || String(categorias[0]?.id || "");
+    const subcategorias = obtenerSubcategoriasDe(todasCategorias, todasSubcategorias, categoriaActualId);
+    const subcategoriaActualId =
+        subcategorias.some((s) => String(s.id) === String(subcategoriaId))
+            ? subcategoriaId
+            : String(subcategorias[0]?.id || "");
+    const subcategoria = subcategorias.find((s) => String(s.id) === String(subcategoriaActualId));
+
+    const ambienteEncontrado = ambiente.trim() ? buscarAmbientePorCodigo(ambientes, ambiente) : null;
     const ambienteInvalido = ambiente.trim() !== "" && !ambienteEncontrado;
     const catalogoDisponible = categorias.length > 0 && Boolean(subcategoria);
 
     function cambiarCategoria(e) {
         const nueva = e.target.value;
         setCategoriaId(nueva);
-        setSubcategoriaId(obtenerSubcategoriasDe(nueva)[0]?.id || "");
+        const primerasSubs = obtenerSubcategoriasDe(todasCategorias, todasSubcategorias, nueva);
+        setSubcategoriaId(String(primerasSubs[0]?.id || ""));
         setDuplicado(null);
         setErrorRegistro("");
     }
@@ -89,8 +98,9 @@ function NuevoTicket() {
         setErrorEvidencia("");
     }
 
-    function registrar(e) {
+    async function registrar(e) {
         e.preventDefault();
+        if (enviando) return;
         setErrorRegistro("");
 
         if (!catalogoDisponible) {
@@ -103,17 +113,18 @@ function NuevoTicket() {
             return;
         }
 
-        const repetido = buscarDuplicado(tickets, ambienteEncontrado.id, categoriaId);
+        const repetido = buscarDuplicado(tickets, ambienteEncontrado.id, categoriaActualId);
         if (repetido) {
             setDuplicado(repetido);
             return;
         }
 
+        setEnviando(true);
         try {
-            const nuevo = registrarTicket({
+            const nuevo = await registrarTicket({
                 usuarioId: usuario.id,
-                categoriaId,
-                subcategoriaId,
+                categoriaId: subcategoria.categoriaPadreId || categoriaActualId,
+                subcategoriaId: subcategoria.id,
                 ambienteId: ambienteEncontrado.id,
                 asunto: asunto.trim(),
                 descripcion: descripcion.trim(),
@@ -122,8 +133,17 @@ function NuevoTicket() {
             navigate("/nuevo-ticket/registrado", { state: { ticketId: nuevo.id } });
         } catch (error) {
             setErrorRegistro(error.message || "No pudimos registrar el ticket. Inténtalo otra vez.");
+        } finally {
+            setEnviando(false);
         }
     }
+
+    const catDuplicado = duplicado
+        ? todasCategorias.find((c) => String(c.id) === String(duplicado.categoriaId))
+        : null;
+    const ambDuplicado = duplicado
+        ? ambientes.find((a) => String(a.id) === String(duplicado.ambienteId))
+        : null;
 
     return (
         <div className="nuevo-ticket">
@@ -133,7 +153,7 @@ function NuevoTicket() {
                 el supervisor puede ajustarla.
             </p>
 
-            {categorias.length === 0 && (
+            {!cargandoCatalogo && categorias.length === 0 && (
                 <div className="notificacion-banner notificacion-advertencia" role="alert" style={{ marginTop: 16 }}>
                     <span>
                         No hay categorías activas disponibles en el catálogo. Contacta al supervisor antes de registrar un ticket.
@@ -144,11 +164,11 @@ function NuevoTicket() {
             {duplicado && (
                 <div id="alerta">
                     <p>
-                        Ya existe un ticket abierto para {obtenerAmbiente(duplicado.ambienteId)?.codigo} en{" "}
-                        {obtenerCategoria(duplicado.categoriaId)?.nombre}: {duplicado.id}, registrado hace{" "}
+                        Ya existe un ticket abierto para {ambDuplicado?.codigo || ""} en{" "}
+                        {catDuplicado?.nombre || ""}: {duplicado.codigo || duplicado.id}, registrado hace{" "}
                         {formatearDuracion(minutosDesde(duplicado.fechaRegistro, ahora))}. Revísalo antes de crear otro.
                     </p>
-                    <Link to={`/mis-tickets/${duplicado.id}`}>Ver ese ticket</Link>
+                    <Link to={`/mis-tickets/${duplicado.codigo || duplicado.id}`}>Ver ese ticket</Link>
                 </div>
             )}
 
@@ -165,12 +185,12 @@ function NuevoTicket() {
                             <label htmlFor="categoria">Categoría</label>
                             <select
                                 id="categoria"
-                                value={categoriaId}
+                                value={categoriaActualId}
                                 onChange={cambiarCategoria}
-                                disabled={categorias.length === 0}
+                                disabled={cargandoCatalogo || categorias.length === 0 || enviando}
                             >
                                 {categorias.length === 0 ? (
-                                    <option value="">Sin categorías activas</option>
+                                    <option value="">{cargandoCatalogo ? "Cargando..." : "Sin categorías activas"}</option>
                                 ) : (
                                     categorias.map((c) => (
                                         <option key={c.id} value={c.id}>
@@ -184,12 +204,12 @@ function NuevoTicket() {
                             <label htmlFor="subcategoria">Subcategoría</label>
                             <select
                                 id="subcategoria"
-                                value={subcategoriaId}
+                                value={subcategoriaActualId}
                                 onChange={(e) => setSubcategoriaId(e.target.value)}
-                                disabled={subcategorias.length === 0}
+                                disabled={cargandoCatalogo || subcategorias.length === 0 || enviando}
                             >
                                 {subcategorias.length === 0 ? (
-                                    <option value="">Sin subcategorías activas</option>
+                                    <option value="">{cargandoCatalogo ? "Cargando..." : "Sin subcategorías activas"}</option>
                                 ) : (
                                     subcategorias.map((s) => (
                                         <option key={s.id} value={s.id}>
@@ -199,7 +219,7 @@ function NuevoTicket() {
                                 )}
                             </select>
                             <small>
-                                {subcategorias.length === 0
+                                {subcategorias.length === 0 && !cargandoCatalogo
                                     ? "Esta categoría no tiene subcategorías activas."
                                     : "Depende de la categoría elegida."}
                             </small>
@@ -216,11 +236,13 @@ function NuevoTicket() {
                                     placeholder="Ej. A-201"
                                     value={ambiente}
                                     onChange={cambiarAmbiente}
+                                    disabled={enviando}
                                     required
                                 />
                                 <button
                                     type="button"
                                     onClick={() => setAmbiente((prev) => prev.trim().toUpperCase())}
+                                    disabled={enviando}
                                 >
                                     Buscar
                                 </button>
@@ -251,6 +273,7 @@ function NuevoTicket() {
                             type="text"
                             value={asunto}
                             onChange={(e) => setAsunto(e.target.value)}
+                            disabled={enviando}
                             required
                         />
                     </div>
@@ -262,6 +285,7 @@ function NuevoTicket() {
                             maxLength={500}
                             value={descripcion}
                             onChange={(e) => setDescripcion(e.target.value)}
+                            disabled={enviando}
                             required
                         />
                         <div className="letritas">
@@ -279,25 +303,26 @@ function NuevoTicket() {
                                     <strong>{evidencia.nombre}</strong>
                                     <small>{Math.round(evidencia.tamano / 1024)} KB</small>
                                 </div>
-                                <button type="button" onClick={quitarEvidencia}>Quitar</button>
+                                <button type="button" onClick={quitarEvidencia} disabled={enviando}>Quitar</button>
                             </div>
                         ) : (
                             <div className="archivo">
                                 Arrastra una foto o pulsa para elegir - JPG o PNG hasta 5 MB
-                                <input id="evidencia" type="file" accept=".jpg,.jpeg,.png" onChange={elegirEvidencia} />
+                                <input id="evidencia" type="file" accept=".jpg,.jpeg,.png" onChange={elegirEvidencia} disabled={enviando} />
                             </div>
                         )}
                         {errorEvidencia && <small className="error-campo">{errorEvidencia}</small>}
                     </div>
 
                     <div className="botoncitos">
-                        <button type="submit" className="btn-primario" disabled={!catalogoDisponible}>
-                            Registrar ticket
+                        <button type="submit" className="btn-primario" disabled={!catalogoDisponible || enviando}>
+                            {enviando ? "Registrando..." : "Registrar ticket"}
                         </button>
                         <button
                             type="button"
                             className="btn-secundario"
                             onClick={() => navigate("/mis-tickets")}
+                            disabled={enviando}
                         >
                             Cancelar
                         </button>

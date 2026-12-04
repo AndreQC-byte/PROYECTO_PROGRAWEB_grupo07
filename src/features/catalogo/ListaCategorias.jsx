@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as servicioCatalogo from './servicioCatalogo';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useTickets } from '../../context/TicketsContext';
 import DialogoConfirmacion from '../../components/common/DialogoConfirmacion';
 import FiltrosCategorias from './FiltrosCategorias';
@@ -11,9 +12,13 @@ const FILAS_POR_PAGINA = 13;
 const ListaCategorias = () => {
   const navigate = useNavigate();
   const { tickets } = useTickets();
-
-  const [categorias, setCategorias] = useState(() => servicioCatalogo.obtenerCategorias());
-  const [subcategorias, setSubcategorias] = useState(() => servicioCatalogo.obtenerSubcategorias());
+  const {
+    categorias,
+    subcategorias,
+    cargando,
+    cambiarEstadoCategoria,
+    cambiarEstadoSubcategoria,
+  } = useCatalogo();
 
   const [busqueda, setBusqueda] = useState('');
   const [soloActivas, setSoloActivas] = useState(true);
@@ -23,11 +28,7 @@ const ListaCategorias = () => {
   const [notificacion, setNotificacion] = useState(null);
   const [modalConfirmacion, setModalConfirmacion] = useState(false);
   const [elementoADesactivar, setElementoADesactivar] = useState(null);
-
-  const refrescarDatos = () => {
-    setCategorias(servicioCatalogo.obtenerCategorias());
-    setSubcategorias(servicioCatalogo.obtenerSubcategorias());
-  };
+  const [procesando, setProcesando] = useState(false);
 
   const categoriasActivasConteo = useMemo(
     () => categorias.filter((c) => c.estado === 'Activa').length,
@@ -45,7 +46,7 @@ const ListaCategorias = () => {
 
     categorias.forEach((cat) => {
       const ticketsCat = servicioCatalogo.obtenerTicketsAbiertosPorCategoria(cat.id, tickets);
-      const subsDeCat = subcategorias.filter((s) => s.categoriaPadreId === cat.id);
+      const subsDeCat = subcategorias.filter((s) => String(s.categoriaPadreId) === String(cat.id));
 
       const subsCoincidentes = subsDeCat.filter((sub) => {
         const coincideQ =
@@ -124,48 +125,62 @@ const ListaCategorias = () => {
     setModalConfirmacion(true);
   };
 
-  const ejecutarDesactivacion = () => {
-    if (!elementoADesactivar) return;
+  const ejecutarDesactivacion = async () => {
+    if (!elementoADesactivar || procesando) return;
     const { tipo, item } = elementoADesactivar;
 
-    if (tipo === 'categoria') {
-      servicioCatalogo.cambiarEstadoCategoria(item.id, 'Inactiva');
+    setProcesando(true);
+    try {
+      if (tipo === 'categoria') {
+        await cambiarEstadoCategoria(item.id, 'Inactiva');
+        setNotificacion({
+          tipo: 'exito',
+          mensaje: `Categoría "${item.nombre}" desactivada correctamente. Las categorías inactivas no admiten tickets nuevos.`,
+        });
+      } else {
+        await cambiarEstadoSubcategoria(item.id, 'Inactiva');
+        setNotificacion({
+          tipo: 'exito',
+          mensaje: `Subcategoría "${item.nombre}" desactivada correctamente.`,
+        });
+      }
+    } catch (error) {
       setNotificacion({
-        tipo: 'exito',
-        mensaje: `Categoría "${item.nombre}" desactivada correctamente. Las categorías inactivas no admiten tickets nuevos.`,
+        tipo: 'error',
+        mensaje: error.message || 'No se pudo desactivar el elemento seleccionado.',
       });
-    } else {
-      servicioCatalogo.cambiarEstadoSubcategoria(item.id, 'Inactiva');
-      setNotificacion({
-        tipo: 'exito',
-        mensaje: `Subcategoría "${item.nombre}" desactivada correctamente.`,
-      });
+    } finally {
+      setProcesando(false);
+      setModalConfirmacion(false);
+      setElementoADesactivar(null);
     }
-
-    setModalConfirmacion(false);
-    setElementoADesactivar(null);
-    refrescarDatos();
   };
 
-  const activarElemento = (fila) => {
-    if (fila.tipo === 'categoria') {
-      servicioCatalogo.cambiarEstadoCategoria(fila.id, 'Activa');
+  const activarElemento = async (fila) => {
+    try {
+      if (fila.tipo === 'categoria') {
+        await cambiarEstadoCategoria(fila.id, 'Activa');
+        setNotificacion({
+          tipo: 'exito',
+          mensaje: `Categoría "${fila.nombre}" activada correctamente. Ya admite tickets nuevos.`,
+        });
+      } else {
+        await cambiarEstadoSubcategoria(fila.id, 'Activa');
+        setNotificacion({
+          tipo: 'exito',
+          mensaje: `Subcategoría "${fila.nombre}" activada correctamente.`,
+        });
+      }
+    } catch (error) {
       setNotificacion({
-        tipo: 'exito',
-        mensaje: `Categoría "${fila.nombre}" activada correctamente. Ya admite tickets nuevos.`,
-      });
-    } else {
-      servicioCatalogo.cambiarEstadoSubcategoria(fila.id, 'Activa');
-      setNotificacion({
-        tipo: 'exito',
-        mensaje: `Subcategoría "${fila.nombre}" activada correctamente.`,
+        tipo: 'error',
+        mensaje: error.message || 'No se pudo activar el elemento seleccionado.',
       });
     }
-    refrescarDatos();
   };
 
   const handleExportar = () => {
-    servicioCatalogo.exportarCatalogoCSV();
+    servicioCatalogo.exportarCatalogoCSV(categorias, subcategorias);
     setNotificacion({
       tipo: 'info',
       mensaje: 'Catálogo de servicios exportado correctamente en formato CSV.',
@@ -229,20 +244,26 @@ const ListaCategorias = () => {
         onLimpiar={limpiarFiltros}
       />
 
-      <TablaCategorias
-        totalCategorias={categorias.length}
-        totalSubcategorias={subcategorias.length}
-        filasFiltradas={filasFiltradas}
-        filasPaginadas={filasPaginadas}
-        paginaActual={paginaActual}
-        totalPaginas={totalPaginas}
-        onCambiarPagina={setPaginaActual}
-        onLimpiarFiltros={limpiarFiltros}
-        onNuevaCategoria={() => navigate('/catalogo/categorias/nueva')}
-        onEditar={(id) => navigate(`/catalogo/categorias/editar/${id}`)}
-        onDesactivar={iniciarDesactivacion}
-        onActivar={activarElemento}
-      />
+      {cargando ? (
+        <div className="catalogo-vacio-caja">
+          <p className="catalogo-vacio-desc">Cargando catálogo desde el servidor...</p>
+        </div>
+      ) : (
+        <TablaCategorias
+          totalCategorias={categorias.length}
+          totalSubcategorias={subcategorias.length}
+          filasFiltradas={filasFiltradas}
+          filasPaginadas={filasPaginadas}
+          paginaActual={paginaActual}
+          totalPaginas={totalPaginas}
+          onCambiarPagina={setPaginaActual}
+          onLimpiarFiltros={limpiarFiltros}
+          onNuevaCategoria={() => navigate('/catalogo/categorias/nueva')}
+          onEditar={(id) => navigate(`/catalogo/categorias/editar/${id}`)}
+          onDesactivar={iniciarDesactivacion}
+          onActivar={activarElemento}
+        />
+      )}
 
       {modalConfirmacion && elementoADesactivar && (
         <DialogoConfirmacion
@@ -252,7 +273,7 @@ const ListaCategorias = () => {
               ? `La ${elementoADesactivar.tipo === 'categoria' ? 'categoría' : 'subcategoría'} "${elementoADesactivar.item.nombre}" tiene ${elementoADesactivar.ticketsEnCurso} tickets abiertos en curso. Las categorías inactivas no admiten tickets nuevos. ¿Deseas confirmar la desactivación?`
               : `¿Estás seguro de desactivar "${elementoADesactivar.item.nombre}"? Las categorías inactivas no admiten tickets nuevos.`
           }
-          textoConfirmar="Desactivar"
+          textoConfirmar={procesando ? 'Desactivando...' : 'Desactivar'}
           onConfirmar={ejecutarDesactivacion}
           onCancelar={() => {
             setModalConfirmacion(false);

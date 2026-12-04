@@ -1,19 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import Boton from '../../components/common/Boton';
 import DialogoConfirmacion from '../../components/common/DialogoConfirmacion';
 import { useAuth } from '../../context/AuthContext';
+import { useCatalogo } from '../../context/CatalogoContext';
 import CampoFormulario from './CampoFormulario';
 import {
   ESPECIALIDADES_MAX,
-  aceptarInvitacion,
-  obtenerCategoriasActivas,
-  obtenerInvitacion,
-  rechazarInvitacion,
+  aceptarInvitacionApi,
+  obtenerInvitacionApi,
+  rechazarInvitacionApi,
 } from './servicioAuth';
 import { validarConfirmacion, validarContrasena, validarTelefono } from './validaciones';
-
-const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
 
 const formatearFecha = (iso) =>
   new Date(iso).toLocaleDateString('es-PE', {
@@ -23,7 +21,6 @@ const formatearFecha = (iso) =>
     timeZone: 'America/Lima',
   });
 
-// Texto que se muestra cuando la invitación no se puede usar
 const describirSituacion = ({ situacion, invitacion }) => {
   if (situacion === 'vencida') {
     return {
@@ -45,20 +42,47 @@ const describirSituacion = ({ situacion, invitacion }) => {
   return {
     titulo: 'No encontramos esta invitación',
     texto:
-      'El enlace puede estar incompleto o haber cambiado. Revisa el correo que recibiste o pide una nueva invitación al área de Infraestructura.',
+      'El enlace puede estar incompleto o haber expirado. Inicia sesión si el supervisor ya creó tu cuenta o solicita acceso al área de Infraestructura.',
   };
 };
 
 export default function AltaInvitacion() {
   const { id } = useParams();
-  // Se consulta una sola vez al abrir: así la pantalla no cambia sola al activar la cuenta
-  const [consulta] = useState(() => obtenerInvitacion(id));
+  const [consulta, setConsulta] = useState(null);
+  const [cargando, setCargando] = useState(true);
 
-  if (consulta.situacion === 'valida') {
+  useEffect(() => {
+    let activo = true;
+    obtenerInvitacionApi(id)
+      .then((res) => {
+        if (activo) setConsulta(res);
+      })
+      .catch(() => {
+        if (activo) setConsulta({ situacion: 'inexistente' });
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+    return () => {
+      activo = false;
+    };
+  }, [id]);
+
+  if (cargando) {
+    return (
+      <div className="auth-centro">
+        <section className="auth-tarjeta auth-tarjeta-mensaje">
+          <p className="auth-aux">Validando invitación...</p>
+        </section>
+      </div>
+    );
+  }
+
+  if (consulta?.situacion === 'valida') {
     return <FormularioInvitacion invitacion={consulta.invitacion} />;
   }
 
-  const mensaje = describirSituacion(consulta);
+  const mensaje = describirSituacion(consulta || { situacion: 'inexistente' });
   return (
     <div className="auth-centro">
       <section className="auth-tarjeta auth-tarjeta-mensaje">
@@ -74,10 +98,11 @@ export default function AltaInvitacion() {
 }
 
 function FormularioInvitacion({ invitacion }) {
-  const { iniciarSesion } = useAuth();
+  const { establecerSesion } = useAuth();
+  const { categorias: todasCategorias } = useCatalogo();
   const navegar = useNavigate();
 
-  const categorias = obtenerCategoriasActivas();
+  const categorias = todasCategorias.filter((c) => c.activo !== false && c.estado === 'Activa');
   const esTecnico = invitacion.rol === 'Técnico';
 
   const [valores, setValores] = useState({
@@ -89,7 +114,7 @@ function FormularioInvitacion({ invitacion }) {
   const [tocados, setTocados] = useState({});
   const [intentoEnvio, setIntentoEnvio] = useState(false);
   const [cargando, setCargando] = useState(false);
-  const [aviso, setAviso] = useState(null); // { tipo: 'error' | 'exito' | 'info', texto }
+  const [aviso, setAviso] = useState(null);
   const [confirmandoRechazo, setConfirmandoRechazo] = useState(false);
 
   const errores = {
@@ -113,7 +138,6 @@ function FormularioInvitacion({ invitacion }) {
     setTocados((previos) => ({ ...previos, [campo]: true }));
   };
 
-  // Activa o desactiva una categoría; no deja elegir más de ESPECIALIDADES_MAX
   const alternarEspecialidad = (idCategoria) => {
     setTocados((previos) => ({ ...previos, especialidades: true }));
     setValores((previos) => {
@@ -133,40 +157,34 @@ function FormularioInvitacion({ invitacion }) {
     if (Object.values(errores).some(Boolean)) return;
 
     setCargando(true);
-    await esperar(600); // simula el tiempo de activación de la cuenta
-    const resultado = aceptarInvitacion(invitacion.id, valores);
-
-    if (!resultado.ok) {
+    try {
+      const resultado = await aceptarInvitacionApi(invitacion.id, valores);
+      establecerSesion(resultado.token, resultado.usuario, false);
+      setAviso({
+        tipo: 'exito',
+        texto: `Cuenta activada. Te damos la bienvenida.`,
+      });
+      navegar('/dashboard', { replace: true });
+    } catch (error) {
       setCargando(false);
-      setAviso({ tipo: 'error', texto: resultado.mensaje });
-      return;
+      setAviso({ tipo: 'error', texto: error.message || 'No se pudo activar la cuenta.' });
     }
-
-    iniciarSesion(resultado.usuario.correo, valores.contrasena, false);
-    setAviso({
-      tipo: 'exito',
-      texto: `Cuenta activada. Te damos la bienvenida, ${invitacion.nombres.split(' ')[0]}.`,
-    });
-    await esperar(1000);
-    navegar('/dashboard', { replace: true });
   };
 
   const rechazar = async () => {
     setConfirmandoRechazo(false);
-    const resultado = rechazarInvitacion(invitacion.id);
-
-    if (!resultado.ok) {
-      setAviso({ tipo: 'error', texto: resultado.mensaje });
-      return;
-    }
-
     setCargando(true);
-    setAviso({
-      tipo: 'info',
-      texto: 'Invitación rechazada. Si fue un error, pide una nueva al área de Infraestructura.',
-    });
-    await esperar(1500);
-    navegar('/', { replace: true });
+    try {
+      await rechazarInvitacionApi(invitacion.id);
+      setAviso({
+        tipo: 'info',
+        texto: 'Invitación rechazada. Si fue un error, pide una nueva al área de Infraestructura.',
+      });
+      navegar('/', { replace: true });
+    } catch (error) {
+      setCargando(false);
+      setAviso({ tipo: 'error', texto: error.message || 'No se pudo rechazar la invitación.' });
+    }
   };
 
   const llenas = valores.especialidades.length >= ESPECIALIDADES_MAX;
@@ -194,32 +212,24 @@ function FormularioInvitacion({ invitacion }) {
           )}
 
           <div className="auth-rejilla">
-            <CampoFormulario
-              id="inv-nombre"
-              etiqueta="Nombres y apellidos"
-              ayuda="Dato de la invitación, no editable."
-            >
+            <CampoFormulario id="inv-nombre" etiqueta="Nombres y apellidos" ayuda="Dato de la invitación, no editable.">
               <input
                 id="inv-nombre"
                 className="auth-input"
-                value={`${invitacion.nombres} ${invitacion.apellidos}`}
+                value={invitacion.nombre || `${invitacion.nombres || ''} ${invitacion.apellidos || ''}`.trim()}
                 readOnly
               />
             </CampoFormulario>
 
             <CampoFormulario id="inv-correo" etiqueta="Correo institucional">
-              <input id="inv-correo" className="auth-input" value={invitacion.correo} readOnly />
+              <input id="inv-correo" className="auth-input" value={invitacion.email || invitacion.correo} readOnly />
             </CampoFormulario>
 
             <CampoFormulario id="inv-rol" etiqueta="Rol asignado">
               <input id="inv-rol" className="auth-input" value={invitacion.rol} readOnly />
             </CampoFormulario>
 
-            <CampoFormulario
-              id="inv-telefono"
-              etiqueta="Teléfono de contacto"
-              error={errorVisible('telefono')}
-            >
+            <CampoFormulario id="inv-telefono" etiqueta="Teléfono de contacto" error={errorVisible('telefono')}>
               <input
                 id="inv-telefono"
                 className={claseInput('telefono')}
@@ -251,11 +261,7 @@ function FormularioInvitacion({ invitacion }) {
               />
             </CampoFormulario>
 
-            <CampoFormulario
-              id="inv-confirmar"
-              etiqueta="Confirmar contraseña"
-              error={errorVisible('confirmar')}
-            >
+            <CampoFormulario id="inv-confirmar" etiqueta="Confirmar contraseña" error={errorVisible('confirmar')}>
               <input
                 id="inv-confirmar"
                 className={claseInput('confirmar')}

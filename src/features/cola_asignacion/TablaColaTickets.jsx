@@ -75,7 +75,7 @@ const TablaColaTickets = ({
                 />
               </td>
               <td>
-                <span className="cola-codigo-mono">{ticket.id}</span>
+                <span className="cola-codigo-mono">{ticket.codigoVisible || ticket.codigo || ticket.id}</span>
               </td>
               <td style={{ fontWeight: 500, color: 'var(--color-text)' }}>
                 {ticket.asunto}

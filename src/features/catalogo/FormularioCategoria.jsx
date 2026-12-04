@@ -1,18 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import * as servicioCatalogo from './servicioCatalogo';
+import { useCatalogo } from '../../context/CatalogoContext';
 
 const PRIORIDADES = ['Crítica', 'Alta', 'Media', 'Baja'];
 
 const FormularioCategoria = () => {
   const navigate = useNavigate();
-  const { id } = useParams(); // Si existe, es modo edición
+  const { id } = useParams();
+  const {
+    categorias: categoriasPadre,
+    subcategorias,
+    crearCategoria,
+    actualizarCategoria,
+    crearSubcategoria,
+    actualizarSubcategoria,
+  } = useCatalogo();
 
-  const [categoriasPadre, setCategoriasPadre] = useState([]);
   const [esEdicion, setEsEdicion] = useState(false);
-  const [tipoElemento, setTipoElemento] = useState('subcategoria'); // 'categoria' | 'subcategoria'
+  const [tipoElemento, setTipoElemento] = useState('subcategoria');
 
-  // Campos del formulario
   const [nombre, setNombre] = useState('');
   const [categoriaPadreId, setCategoriaPadreId] = useState('');
   const [prioridadDefecto, setPrioridadDefecto] = useState('Media');
@@ -20,18 +26,14 @@ const FormularioCategoria = () => {
   const [descripcion, setDescripcion] = useState('');
   const [activa, setActiva] = useState(true);
 
-  // Errores de validación en línea
   const [errores, setErrores] = useState({});
   const [mensajeGlobalError, setMensajeGlobalError] = useState(null);
+  const [guardando, setGuardando] = useState(false);
 
   useEffect(() => {
-    const cats = servicioCatalogo.obtenerCategorias();
-    setCategoriasPadre(cats);
-
     if (id) {
       setEsEdicion(true);
-      // Buscar si es categoría o subcategoría
-      const cat = cats.find((c) => c.id === id);
+      const cat = categoriasPadre.find((c) => String(c.id) === String(id));
       if (cat) {
         setTipoElemento('categoria');
         setNombre(cat.nombre || '');
@@ -43,26 +45,21 @@ const FormularioCategoria = () => {
         return;
       }
 
-      const subs = servicioCatalogo.obtenerSubcategorias();
-      const sub = subs.find((s) => s.id === id);
+      const sub = subcategorias.find((s) => String(s.id) === String(id));
       if (sub) {
         setTipoElemento('subcategoria');
         setNombre(sub.nombre || '');
-        setCategoriaPadreId(sub.categoriaPadreId || '');
+        setCategoriaPadreId(String(sub.categoriaPadreId || ''));
         setPrioridadDefecto(sub.prioridadDefecto || 'Media');
         setTiempoEsperadoHoras(sub.tiempoEsperadoHoras || 8);
         setDescripcion(sub.descripcion || '');
         setActiva(sub.estado === 'Activa');
       }
-    } else {
-      // Modo nueva: si hay categorías existentes, seleccionar la primera por defecto como padre
-      if (cats.length > 0) {
-        setCategoriaPadreId(cats[0].id);
-      }
+    } else if (categoriasPadre.length > 0 && !categoriaPadreId) {
+      setCategoriaPadreId(String(categoriasPadre[0].id));
     }
-  }, [id]);
+  }, [id, categoriasPadre, subcategorias, categoriaPadreId]);
 
-  // Validaciones en línea
   const validarCampos = () => {
     const nuevosErrores = {};
 
@@ -90,16 +87,36 @@ const FormularioCategoria = () => {
     return true;
   };
 
-  const manejarGuardar = (e) => {
+  const manejarGuardar = async (e) => {
     e.preventDefault();
-    if (!validarCampos()) return;
+    if (!validarCampos() || guardando) return;
 
     const estado = activa ? 'Activa' : 'Inactiva';
     const esPrimerNivel = !categoriaPadreId;
 
-    if (esEdicion) {
-      if (tipoElemento === 'categoria') {
-        servicioCatalogo.actualizarCategoria(id, {
+    setGuardando(true);
+    try {
+      if (esEdicion) {
+        if (tipoElemento === 'categoria') {
+          await actualizarCategoria(id, {
+            nombre,
+            prioridadDefecto,
+            tiempoEsperadoHoras: Number(tiempoEsperadoHoras),
+            descripcion,
+            estado,
+          });
+        } else {
+          await actualizarSubcategoria(id, {
+            nombre,
+            categoriaPadreId,
+            prioridadDefecto,
+            tiempoEsperadoHoras: Number(tiempoEsperadoHoras),
+            descripcion,
+            estado,
+          });
+        }
+      } else if (esPrimerNivel) {
+        await crearCategoria({
           nombre,
           prioridadDefecto,
           tiempoEsperadoHoras: Number(tiempoEsperadoHoras),
@@ -107,7 +124,7 @@ const FormularioCategoria = () => {
           estado,
         });
       } else {
-        servicioCatalogo.actualizarSubcategoria(id, {
+        await crearSubcategoria({
           nombre,
           categoriaPadreId,
           prioridadDefecto,
@@ -116,28 +133,13 @@ const FormularioCategoria = () => {
           estado,
         });
       }
-    } else {
-      if (esPrimerNivel) {
-        servicioCatalogo.crearCategoria({
-          nombre,
-          prioridadDefecto,
-          tiempoEsperadoHoras: Number(tiempoEsperadoHoras),
-          descripcion,
-          estado,
-        });
-      } else {
-        servicioCatalogo.crearSubcategoria({
-          nombre,
-          categoriaPadreId,
-          prioridadDefecto,
-          tiempoEsperadoHoras: Number(tiempoEsperadoHoras),
-          descripcion,
-          estado,
-        });
-      }
-    }
 
-    navigate('/catalogo/categorias');
+      navigate('/catalogo/categorias');
+    } catch (error) {
+      setMensajeGlobalError(error.message || 'No se pudo guardar en el servidor.');
+    } finally {
+      setGuardando(false);
+    }
   };
 
   const tituloPantalla = esEdicion
@@ -148,7 +150,6 @@ const FormularioCategoria = () => {
 
   return (
     <div className="catalogo-contenedor">
-      {/* Breadcrumb (Mockup 2.2) */}
       <div style={{ fontSize: '13px', color: 'var(--color-text-muted)' }}>
         <Link to="/catalogo/categorias" style={{ color: 'var(--color-primary)', textDecoration: 'none' }}>
           Categorías
@@ -162,7 +163,6 @@ const FormularioCategoria = () => {
         </div>
       </div>
 
-      {/* Alerta de error si falla la validación (Mockup 2.2) */}
       {mensajeGlobalError && (
         <div className="notificacion-banner notificacion-error">
           <span>{mensajeGlobalError}</span>
@@ -178,9 +178,7 @@ const FormularioCategoria = () => {
       )}
 
       <div className="catalogo-form-layout">
-        {/* Columna Izquierda: Formulario (Mockup 2.2) */}
         <form onSubmit={manejarGuardar} className="catalogo-form-panel">
-          {/* Nombre */}
           <div className="catalogo-form-grupo">
             <label htmlFor="cat-nombre">NOMBRE</label>
             <input
@@ -193,13 +191,13 @@ const FormularioCategoria = () => {
                 setNombre(e.target.value);
                 if (errores.nombre) setErrores({ ...errores, nombre: null });
               }}
+              disabled={guardando}
             />
             {errores.nombre && (
               <span className="catalogo-form-error-texto">{errores.nombre}</span>
             )}
           </div>
 
-          {/* Categoría Padre */}
           <div className="catalogo-form-grupo">
             <label htmlFor="cat-padre">CATEGORÍA PADRE</label>
             <select
@@ -207,7 +205,7 @@ const FormularioCategoria = () => {
               className="catalogo-form-select"
               value={categoriaPadreId}
               onChange={(e) => setCategoriaPadreId(e.target.value)}
-              disabled={esEdicion && tipoElemento === 'categoria'}
+              disabled={guardando || (esEdicion && tipoElemento === 'categoria')}
             >
               <option value="">(Ninguna: crear categoría de primer nivel)</option>
               {categoriasPadre.map((cat) => (
@@ -221,7 +219,6 @@ const FormularioCategoria = () => {
             </span>
           </div>
 
-          {/* Prioridad por Defecto */}
           <div className="catalogo-form-grupo">
             <label>PRIORIDAD POR DEFECTO</label>
             <div className="catalogo-selector-prioridad">
@@ -233,6 +230,7 @@ const FormularioCategoria = () => {
                     prioridadDefecto === pri ? `seleccionada-${pri}` : ''
                   }`}
                   onClick={() => setPrioridadDefecto(pri)}
+                  disabled={guardando}
                 >
                   {pri}
                 </button>
@@ -240,7 +238,6 @@ const FormularioCategoria = () => {
             </div>
           </div>
 
-          {/* Tiempo Esperado (Horas) */}
           <div className="catalogo-form-grupo">
             <label htmlFor="cat-tiempo">TIEMPO ESPERADO (HORAS)</label>
             <input
@@ -254,13 +251,13 @@ const FormularioCategoria = () => {
                 setTiempoEsperadoHoras(e.target.value);
                 if (errores.tiempo) setErrores({ ...errores, tiempo: null });
               }}
+              disabled={guardando}
             />
             {errores.tiempo && (
               <span className="catalogo-form-error-texto">{errores.tiempo}</span>
             )}
           </div>
 
-          {/* Descripción */}
           <div className="catalogo-form-grupo">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <label htmlFor="cat-desc">DESCRIPCIÓN</label>
@@ -276,6 +273,7 @@ const FormularioCategoria = () => {
               placeholder="Describe en qué consiste esta categoría o subcategoría..."
               value={descripcion}
               onChange={(e) => setDescripcion(e.target.value)}
+              disabled={guardando}
             />
             <span className="catalogo-form-ayuda-texto">
               Se muestra al usuario al elegir la subcategoría. Máximo 240 caracteres.
@@ -285,33 +283,32 @@ const FormularioCategoria = () => {
             )}
           </div>
 
-          {/* Checkbox Estado */}
           <label className="catalogo-checkbox-fila">
             <input
               type="checkbox"
               checked={activa}
               onChange={(e) => setActiva(e.target.checked)}
               style={{ width: '16px', height: '16px' }}
+              disabled={guardando}
             />
             <span>Categoría activa · disponible al registrar tickets</span>
           </label>
 
-          {/* Botones de acción */}
           <div style={{ display: 'flex', gap: '12px', marginTop: '24px' }}>
-            <button type="submit" className="btn-primario">
-              Guardar categoría
+            <button type="submit" className="btn-primario" disabled={guardando}>
+              {guardando ? 'Guardando...' : 'Guardar categoría'}
             </button>
             <button
               type="button"
               className="btn-secundario"
               onClick={() => navigate('/catalogo/categorias')}
+              disabled={guardando}
             >
               Cancelar
             </button>
           </div>
         </form>
 
-        {/* Columna Derecha: Panel Informativo (Mockup 2.2) */}
         <aside className="catalogo-sidebar-informativo">
           <div className="catalogo-sidebar-seccion">
             <h4>Efecto del tiempo esperado</h4>
@@ -334,4 +331,3 @@ const FormularioCategoria = () => {
 };
 
 export default FormularioCategoria;
-

@@ -1,29 +1,24 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../services/api';
+import { useAuth } from './AuthContext';
+import { useCatalogo } from './CatalogoContext';
+import { normalizarUsuario } from '../features/auth/servicioAuth';
 import {
-  aplicarAsignacionEnTickets,
   construirHistorialInicial,
-  construirTicketNuevo,
-  generarSiguienteIdEncuesta,
-  guardarEncuestasCompartidas,
-  guardarHistorialesCompartidos,
-  guardarTicketsCompartidos,
-  inicializarHistoriales,
-  leerEncuestasCompartidas,
-  leerTicketsCompartidos,
-  leerUsuariosCombinados,
-  puedeCancelar,
-  validarReaperturaTicket,
+  normalizarEncuestaApi,
+  normalizarTicketApi,
 } from './servicioTicketsCompartido';
 
 const TicketsContext = createContext();
 
-// Contexto único compartido por todas las historias (HU-1 a HU-6) y persistido en localStorage.
 export const ProveedorTickets = ({ children }) => {
-  const [encuestas, setEncuestas] = useState(leerEncuestasCompartidas);
-  const [tickets, setTickets] = useState(leerTicketsCompartidos);
-  const [historiales, setHistoriales] = useState(() =>
-    inicializarHistoriales(leerTicketsCompartidos(), leerEncuestasCompartidas())
-  );
+  const { usuario } = useAuth();
+  const { tecnicos } = useCatalogo();
+
+  const [tickets, setTickets] = useState([]);
+  const [encuestasGuardadas, setEncuestasGuardadas] = useState([]);
+  const [cargando, setCargando] = useState(false);
+  const [errorCarga, setErrorCarga] = useState(null);
   const [ahora, setAhora] = useState(() => new Date().toISOString());
 
   useEffect(() => {
@@ -31,330 +26,226 @@ export const ProveedorTickets = ({ children }) => {
     return () => clearInterval(intervalo);
   }, []);
 
-  useEffect(() => {
-    guardarTicketsCompartidos(tickets);
-  }, [tickets]);
+  const recargarTickets = useCallback(async () => {
+    if (!usuario) {
+      setTickets([]);
+      return [];
+    }
+    try {
+      const res = await apiFetch('/tickets');
+      const lista = (res?.data || res || []).map(normalizarTicketApi);
+      setTickets(lista);
+      setErrorCarga(null);
+      return lista;
+    } catch (error) {
+      setErrorCarga(error.message || 'No se pudieron obtener los tickets desde el servidor.');
+      return [];
+    }
+  }, [usuario]);
+
+  const recargarEncuestas = useCallback(async () => {
+    if (!usuario) {
+      setEncuestasGuardadas([]);
+      return [];
+    }
+    try {
+      if (usuario.rol === 'Usuario') {
+        const res = await apiFetch('/encuestas/mis-encuestas');
+        const lista = (res?.data || []).map(normalizarEncuestaApi);
+        setEncuestasGuardadas(lista);
+        return lista;
+      }
+      setEncuestasGuardadas([]);
+      return [];
+    } catch {
+      setEncuestasGuardadas([]);
+      return [];
+    }
+  }, [usuario]);
+
+  const recargarTodo = useCallback(async () => {
+    if (!usuario) {
+      setTickets([]);
+      setEncuestasGuardadas([]);
+      setCargando(false);
+      return;
+    }
+    setCargando(true);
+    await Promise.all([recargarTickets(), recargarEncuestas()]);
+    setCargando(false);
+  }, [usuario, recargarTickets, recargarEncuestas]);
 
   useEffect(() => {
-    guardarHistorialesCompartidos(historiales);
-  }, [historiales]);
+    recargarTodo();
+  }, [recargarTodo]);
 
-  useEffect(() => {
-    guardarEncuestasCompartidas(encuestas);
-  }, [encuestas]);
+  // Historiales indexados por ID de ticket
+  const historiales = useMemo(
+    () =>
+      Object.fromEntries(
+        tickets.map((t) => [t.id, construirHistorialInicial(t, encuestasGuardadas)])
+      ),
+    [tickets, encuestasGuardadas]
+  );
 
-  const registrarEvento = useCallback((ticketId, evento) => {
-    setHistoriales((prev) => ({ ...prev, [ticketId]: [...(prev[ticketId] || []), evento] }));
-  }, []);
+  // Encuestas combinadas: las guardadas en BD + encuestas pendientes derivadas de tickets Cerrados sin encuesta
+  const encuestas = useMemo(() => {
+    const lista = [...encuestasGuardadas];
+    if (usuario?.rol === 'Usuario') {
+      tickets
+        .filter((t) => String(t.usuarioId) === String(usuario.id) && t.estado === 'Cerrado')
+        .forEach((t) => {
+          const yaExiste = lista.some((e) => String(e.ticketId) === String(t.id));
+          if (!yaExiste) {
+            lista.push({
+              id: null,
+              ticketId: t.id,
+              ticketCodigo: t.codigo,
+              usuarioId: t.usuarioId,
+              tecnicoId: t.tecnicoAsignadoId,
+              categoriaId: t.categoriaId,
+              calificacion: null,
+              puntajeGeneral: null,
+              puntajeRapidez: null,
+              puntajeTrato: null,
+              puntajeSolucion: null,
+              comentario: '',
+              estado: 'Pendiente',
+              fechaEnvio: t.fechaCierre || t.fechaRegistro,
+              fechaRespuesta: null,
+              fechaLimiteEdicion: null,
+            });
+          }
+        });
+    }
+    return lista;
+  }, [encuestasGuardadas, tickets, usuario]);
 
-  const agregarEntradaBitacora = useCallback((ticketId, autorId, tipo, mensaje) => {
-    const texto = mensaje.trim();
-    if (!texto) return;
-    const entrada = {
-      id: `BIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      autorId,
-      fecha: new Date().toISOString(),
-      tipo,
-      mensaje: texto,
+  // Índice de usuarios conocidos a partir de la sesión, técnicos del catálogo y relaciones de tickets
+  const usuariosPorId = useMemo(() => {
+    const mapa = {};
+    const registrar = (u) => {
+      if (!u || !u.id) return;
+      mapa[String(u.id)] = normalizarUsuario(u);
     };
-    setTickets((prev) =>
-      prev.map((t) => (t.id === ticketId ? { ...t, bitacora: [...(t.bitacora || []), entrada] } : t))
-    );
-  }, []);
+    registrar(usuario);
+    tecnicos.forEach(registrar);
+    tickets.forEach((t) => {
+      registrar(t.creador);
+      registrar(t.usuario);
+      registrar(t.tecnico);
+      registrar(t.tecnicoAsignado);
+      (t.bitacora || []).forEach((b) => registrar(b.autor));
+    });
+    return mapa;
+  }, [usuario, tecnicos, tickets]);
 
-  // ---------- Acciones de HU-3 (Usuario) ----------
+  // ---------- Acciones asíncronas sobre el API REST ----------
 
-  const registrarTicket = useCallback((datos) => {
-    const nuevo = construirTicketNuevo(tickets, datos);
-    setTickets((prev) => [nuevo, ...prev]);
-    setHistoriales((prev) => ({
-      ...prev,
-      [nuevo.id]: construirHistorialInicial(nuevo, encuestas),
-    }));
+  const registrarTicket = useCallback(async (datos) => {
+    const res = await apiFetch('/tickets', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    });
+    const nuevo = normalizarTicketApi(res?.data || res);
+    await recargarTickets();
     return nuevo;
-  }, [tickets, encuestas]);
+  }, [recargarTickets]);
+
+  const agregarEntradaBitacora = useCallback(async (ticketId, _autorId, tipo, mensaje) => {
+    await apiFetch(`/tickets/${ticketId}/bitacora`, {
+      method: 'POST',
+      body: JSON.stringify({ tipo, mensaje: mensaje.trim() }),
+    });
+    await recargarTickets();
+  }, [recargarTickets]);
 
   const agregarComentario = useCallback(
-    (ticketId, autorId, mensaje) => agregarEntradaBitacora(ticketId, autorId, 'Comentario Público', mensaje),
+    async (ticketId, autorId, mensaje) =>
+      agregarEntradaBitacora(ticketId, autorId, 'Comentario Público', mensaje),
     [agregarEntradaBitacora]
   );
 
-  const cancelarTicket = useCallback((ticketId, autorId) => {
-    const momento = new Date().toISOString();
-    const objetivo = tickets.find((t) => t.id === ticketId);
-    if (!puedeCancelar(objetivo)) return false;
-
-    setTickets((prev) =>
-      prev.map((t) => (t.id === ticketId ? { ...t, estado: 'Cancelado', fechaCancelacion: momento } : t))
-    );
-    registrarEvento(ticketId, {
-      estado: 'Cancelado',
-      fecha: momento,
-      autorId: autorId || null,
-      detalle: 'cancelado por el usuario',
-    });
+  const cancelarTicket = useCallback(async (ticketId) => {
+    await apiFetch(`/tickets/${ticketId}/cancelar`, { method: 'PATCH' });
+    await recargarTickets();
     return true;
-  }, [tickets, registrarEvento]);
+  }, [recargarTickets]);
 
-  // Reabre el MISMO ticket con estado 'Reabierto' y su motivo (sin crear uno nuevo)
-  const reabrirTicket = useCallback((ticketId, autorId, motivo) => {
-    const ticketActual = tickets.find((t) => t.id === ticketId);
-    const validacion = validarReaperturaTicket(ticketActual, encuestas, motivo);
-    if (!validacion.ok) return validacion;
-
-    const momento = new Date().toISOString();
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticketId
-          ? {
-              ...t,
-              estado: 'Reabierto',
-              motivoReapertura: validacion.motivoLimpio,
-              fechaReapertura: momento,
-              bitacora: [
-                ...(t.bitacora || []),
-                {
-                  id: `BIT-${t.id}-${(t.bitacora?.length || 0) + 1}`,
-                  autorId,
-                  fecha: momento,
-                  tipo: 'Comentario Público',
-                  mensaje: `Ticket reabierto. Motivo: ${validacion.motivoLimpio}`,
-                },
-              ],
-            }
-          : t
-      )
-    );
-    registrarEvento(ticketId, {
-      estado: 'Reabierto',
-      fecha: momento,
-      autorId,
-      detalle: validacion.motivoLimpio,
-    });
-    return { ok: true };
-  }, [tickets, encuestas, registrarEvento]);
-
-  // ---------- Acciones de HU-4 (Cola y Bandeja) ----------
-
-  const asignarTickets = useCallback((ticketIds, tecnicoId, nota = '', motivoReasignacion = '', supervisorId = 'USR-003') => {
-    const momento = new Date().toISOString();
-    const { ticketsActualizados, nombreTecnico } = aplicarAsignacionEnTickets(
-      tickets,
-      ticketIds,
-      tecnicoId,
-      nota,
-      motivoReasignacion,
-      supervisorId,
-      momento
-    );
-    setTickets(ticketsActualizados);
-    setHistoriales((prev) => {
-      const siguiente = { ...prev };
-      ticketIds.forEach((id) => {
-        const lista = [...(siguiente[id] || [])];
-        lista.push({
-          estado: 'Asignado',
-          fecha: momento,
-          autorId: supervisorId,
-          detalle: motivoReasignacion ? `reasignado a ${nombreTecnico}: ${motivoReasignacion}` : `asignado a ${nombreTecnico}`,
-        });
-        const previo = tickets.find((t) => t.id === id);
-        if (previo && (previo.estado === 'Abierto' || previo.estado === 'Reabierto')) {
-          lista.push({ estado: 'En atención', fecha: momento, autorId: tecnicoId, detalle: nota.trim() || '' });
-        }
-        siguiente[id] = lista;
+  const reabrirTicket = useCallback(async (ticketId, _autorId, motivo) => {
+    const motivoLimpio = motivo.trim();
+    if (!motivoLimpio) return { ok: false, mensaje: 'El motivo de reapertura es obligatorio.' };
+    try {
+      await apiFetch(`/tickets/${ticketId}/reabrir`, {
+        method: 'PATCH',
+        body: JSON.stringify({ motivo: motivoLimpio }),
       });
-      return siguiente;
+      await recargarTickets();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, mensaje: error.message || 'No se pudo reabrir el ticket.' };
+    }
+  }, [recargarTickets]);
+
+  const asignarTickets = useCallback(async (ticketIds, tecnicoId, nota = '', motivoReasignacion = '') => {
+    await apiFetch('/tickets/asignar', {
+      method: 'PATCH',
+      body: JSON.stringify({ ticketIds, tecnicoId, nota, motivoReasignacion }),
     });
-  }, [tickets]);
+    await recargarTickets();
+  }, [recargarTickets]);
 
-  const cambiarPrioridadTickets = useCallback((ticketIds, nuevaPrioridad, motivo, supervisorId = 'USR-003') => {
-    const momento = new Date().toISOString();
-    setTickets((prev) =>
-      prev.map((t) =>
-        ticketIds.includes(t.id)
-          ? {
-              ...t,
-              prioridad: nuevaPrioridad,
-              bitacora: [
-                ...(t.bitacora || []),
-                {
-                  id: `BIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                  autorId: supervisorId,
-                  fecha: momento,
-                  tipo: 'Comentario Público',
-                  mensaje: `Prioridad cambiada de ${t.prioridad} a ${nuevaPrioridad}. Motivo: ${motivo.trim()}`,
-                },
-              ],
-            }
-          : t
-      )
-    );
-  }, []);
+  const cambiarPrioridadTickets = useCallback(async (ticketIds, nuevaPrioridad, motivo) => {
+    await apiFetch('/tickets/prioridad', {
+      method: 'PATCH',
+      body: JSON.stringify({ ticketIds, nuevaPrioridad, motivo: motivo.trim() }),
+    });
+    await recargarTickets();
+  }, [recargarTickets]);
 
-  const devolverTicketsACola = useCallback((ticketIds, supervisorId = 'USR-003') => {
-    const momento = new Date().toISOString();
-    setTickets((prev) =>
-      prev.map((t) =>
-        ticketIds.includes(t.id)
-          ? {
-              ...t,
-              tecnicoAsignadoId: null,
-              estado: 'Abierto',
-              bitacora: [
-                ...(t.bitacora || []),
-                {
-                  id: `BIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                  autorId: supervisorId,
-                  fecha: momento,
-                  tipo: 'Comentario Público',
-                  mensaje: 'Ticket devuelto a la cola de atención por el supervisor.',
-                },
-              ],
-            }
-          : t
-      )
-    );
-    setHistoriales((prev) => {
-      const siguiente = { ...prev };
-      ticketIds.forEach((id) => {
-        siguiente[id] = [...(siguiente[id] || []), { estado: 'Abierto', fecha: momento, autorId: supervisorId, detalle: 'devuelto a la cola' }];
+  const devolverTicketsACola = useCallback(async (ticketIds) => {
+    await apiFetch('/tickets/devolver', {
+      method: 'PATCH',
+      body: JSON.stringify({ ticketIds }),
+    });
+    await recargarTickets();
+  }, [recargarTickets]);
+
+  const autoasignarTicket = useCallback(async (ticketId) => {
+    await apiFetch(`/tickets/${ticketId}/autoasignar`, { method: 'PATCH' });
+    await recargarTickets();
+  }, [recargarTickets]);
+
+  const cambiarEstadoTicket = useCallback(async (ticketId, _autorId, nuevoEstado, datos = {}) => {
+    await apiFetch(`/tickets/${ticketId}/estado`, {
+      method: 'PATCH',
+      body: JSON.stringify({ estado: nuevoEstado, ...datos }),
+    });
+    await recargarTickets();
+  }, [recargarTickets]);
+
+  const cerrarTicket = useCallback(async (ticketId, _autorId, solucion) => {
+    await apiFetch(`/tickets/${ticketId}/cerrar`, {
+      method: 'PATCH',
+      body: JSON.stringify({ solucion: solucion.trim() }),
+    });
+    await Promise.all([recargarTickets(), recargarEncuestas()]);
+  }, [recargarTickets, recargarEncuestas]);
+
+  const guardarEncuesta = useCallback(async ({ id, ticketId, calificacion, comentario }) => {
+    if (id) {
+      await apiFetch(`/encuestas/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ calificacion, comentario }),
       });
-      return siguiente;
-    });
-  }, []);
-
-  const autoasignarTicket = useCallback((ticketId, tecnicoId) => {
-    const tecnico = leerUsuariosCombinados().find((u) => u.id === tecnicoId);
-    const nombreTecnico = tecnico ? `${tecnico.nombres} ${tecnico.apellidos}` : 'Técnico';
-    const momento = new Date().toISOString();
-
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticketId
-          ? {
-              ...t,
-              tecnicoAsignadoId: tecnicoId,
-              estado: 'En atención',
-              fechaAsignacion: momento,
-              bitacora: [
-                ...(t.bitacora || []),
-                {
-                  id: `BIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                  autorId: tecnicoId,
-                  fecha: momento,
-                  tipo: 'Comentario Público',
-                  mensaje: `El técnico ${nombreTecnico} se autoasignó este ticket para su atención inmediata.`,
-                },
-              ],
-            }
-          : t
-      )
-    );
-    setHistoriales((prev) => ({
-      ...prev,
-      [ticketId]: [
-        ...(prev[ticketId] || []),
-        { estado: 'Asignado', fecha: momento, autorId: tecnicoId, detalle: 'autoasignación' },
-        { estado: 'En atención', fecha: momento, autorId: tecnicoId, detalle: '' },
-      ],
-    }));
-  }, []);
-
-  // ---------- Acciones de HU-5 y HU-6 ----------
-
-  const cambiarEstadoTicket = useCallback((ticketId, autorId, nuevoEstado, { motivo = '', fechaRetorno = '' } = {}) => {
-    const momento = new Date().toISOString();
-    const retornoTexto = fechaRetorno && `retorno estimado ${fechaRetorno.split('-').reverse().join('/')}`;
-
-    setTickets((prev) =>
-      prev.map((t) => {
-        if (t.id !== ticketId) return t;
-        const espera =
-          nuevoEstado === 'En espera'
-            ? { motivoEspera: motivo, fechaRetornoEstimada: fechaRetorno || null, fechaEspera: momento }
-            : { motivoEspera: null, fechaRetornoEstimada: null };
-        const resolucion = nuevoEstado === 'Resuelto' ? { fechaResolucion: momento } : {};
-        return { ...t, estado: nuevoEstado, ...espera, ...resolucion };
-      })
-    );
-    registrarEvento(ticketId, {
-      estado: nuevoEstado,
-      fecha: momento,
-      autorId,
-      detalle: [motivo, retornoTexto].filter(Boolean).join(' · '),
-    });
-  }, [registrarEvento]);
-
-  const cerrarTicket = useCallback((ticketId, autorId, solucion) => {
-    const momento = new Date().toISOString();
-    const solucionLimpia = solucion.trim();
-    const ticketActual = tickets.find((t) => t.id === ticketId);
-
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticketId
-          ? {
-              ...t,
-              estado: 'Cerrado',
-              solucion: solucionLimpia,
-              fechaCierre: momento,
-              motivoEspera: null,
-              fechaRetornoEstimada: null,
-              bitacora: [
-                ...(t.bitacora || []),
-                {
-                  id: `BIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                  autorId,
-                  fecha: momento,
-                  tipo: 'Comentario Público',
-                  mensaje: `Ticket cerrado. Solución aplicada: ${solucionLimpia}`,
-                },
-              ],
-            }
-          : t
-      )
-    );
-    registrarEvento(ticketId, {
-      estado: 'Cerrado',
-      fecha: momento,
-      autorId,
-      detalle: 'encuesta enviada al usuario',
-    });
-
-    if (ticketActual) {
-      setEncuestas((prev) => {
-        if (prev.some((e) => e.ticketId === ticketId)) {
-          return prev.map((e) =>
-            e.ticketId === ticketId && e.estado === 'Pendiente'
-              ? { ...e, fechaEnvio: momento, tecnicoId: ticketActual.tecnicoAsignadoId || autorId }
-              : e
-          );
-        }
-        return [
-          ...prev,
-          {
-            id: generarSiguienteIdEncuesta(prev),
-            ticketId,
-            usuarioId: ticketActual.usuarioId,
-            tecnicoId: ticketActual.tecnicoAsignadoId || autorId,
-            estado: 'Pendiente',
-            fechaEnvio: momento,
-            fechaRespuesta: null,
-            puntajeGeneral: null,
-            puntajeRapidez: null,
-            puntajeTrato: null,
-            puntajeSolucion: null,
-            comentario: '',
-          },
-        ];
+    } else {
+      await apiFetch('/encuestas', {
+        method: 'POST',
+        body: JSON.stringify({ ticketId, calificacion, comentario }),
       });
     }
-  }, [tickets, registrarEvento]);
-
-  const actualizarEncuesta = useCallback((encuestaId, cambios) => {
-    setEncuestas((prev) => prev.map((e) => (e.id === encuestaId ? { ...e, ...cambios } : e)));
-  }, []);
+    await recargarEncuestas();
+  }, [recargarEncuestas]);
 
   return (
     <TicketsContext.Provider
@@ -362,7 +253,11 @@ export const ProveedorTickets = ({ children }) => {
         tickets,
         historiales,
         encuestas,
+        usuariosPorId,
+        cargando,
+        errorCarga,
         ahora,
+        recargarTodo,
         registrarTicket,
         agregarComentario,
         cancelarTicket,
@@ -374,7 +269,7 @@ export const ProveedorTickets = ({ children }) => {
         agregarEntradaBitacora,
         cambiarEstadoTicket,
         cerrarTicket,
-        actualizarEncuesta,
+        guardarEncuesta,
       }}
     >
       {children}

@@ -1,235 +1,252 @@
-import db from '../../data/db.json';
-import { leerTicketsCompartidos } from '../../context/servicioTicketsCompartido';
-
-const CLAVE_CATEGORIAS = 'mesaAyuda.catalogo.categorias';
-const CLAVE_SUBCATEGORIAS = 'mesaAyuda.catalogo.subcategorias';
-const CLAVE_AMBIENTES = 'mesaAyuda.catalogo.ambientes';
-const CLAVE_TECNICOS = 'mesaAyuda.catalogo.tecnicos';
+import { apiFetch } from '../../services/api';
+import { normalizarUsuario } from '../auth/servicioAuth';
 
 const ESTADOS_TICKET_ACTIVOS = ['Abierto', 'Reabierto', 'En atención', 'En espera'];
 
-const leerDeAlmacenamiento = (clave, porDefecto) => {
-  try {
-    const raw = localStorage.getItem(clave);
-    if (!raw) return porDefecto;
-    const data = JSON.parse(raw);
-    return Array.isArray(data) && data.length > 0 ? data : porDefecto;
-  } catch {
-    return porDefecto;
-  }
-};
+// ---------- Normalizadores entre Sequelize (PostgreSQL) y la UI ----------
 
-const guardarEnAlmacenamiento = (clave, data) => {
-  try {
-    localStorage.setItem(clave, JSON.stringify(data));
-  } catch (err) {
-    console.error('Error al guardar en localStorage:', err);
-  }
-};
-
-// Carga inicial
-let categoriasMemoria = leerDeAlmacenamiento(CLAVE_CATEGORIAS, db.categorias || []);
-let subcategoriasMemoria = leerDeAlmacenamiento(CLAVE_SUBCATEGORIAS, db.subcategorias || []);
-let ambientesMemoria = leerDeAlmacenamiento(CLAVE_AMBIENTES, db.ambientes || []);
-
-// Técnicos iniciales filtrados de db.usuarios
-const tecnicosIniciales = (db.usuarios || []).filter((u) => u.rol === 'Técnico');
-let tecnicosMemoria = leerDeAlmacenamiento(CLAVE_TECNICOS, tecnicosIniciales);
-
-// Suscripción ligera para que el sidebar y otras vistas reflejen cambios del catálogo al instante
-const oyentesCatalogo = new Set();
-let snapshotCatalogo = {
-  categorias: categoriasMemoria,
-  subcategorias: subcategoriasMemoria,
-  ambientes: ambientesMemoria,
-  tecnicos: tecnicosMemoria,
-};
-
-const notificarCatalogo = () => {
-  snapshotCatalogo = {
-    categorias: categoriasMemoria,
-    subcategorias: subcategoriasMemoria,
-    ambientes: ambientesMemoria,
-    tecnicos: tecnicosMemoria,
+export const normalizarCategoria = (c) => {
+  if (!c) return null;
+  const activo = c.activo !== undefined ? Boolean(c.activo) : c.estado !== 'Inactiva';
+  return {
+    ...c,
+    activo,
+    estado: activo ? 'Activa' : 'Inactiva',
+    prioridadDefecto: c.prioridadDefecto || 'Media',
+    tiempoEsperadoHoras: Number(c.tiempoEsperadoHoras) || 8,
   };
-  oyentesCatalogo.forEach((fn) => fn());
 };
 
-export const suscribirCatalogo = (fn) => {
-  oyentesCatalogo.add(fn);
-  return () => oyentesCatalogo.delete(fn);
+export const normalizarSubcategoria = (s) => {
+  if (!s) return null;
+  const activo = s.activo !== undefined ? Boolean(s.activo) : s.estado !== 'Inactiva';
+  const categoriaId = s.categoriaId ?? s.categoriaPadreId;
+  const prioridad = s.prioridadDefault || s.prioridadDefecto || 'Media';
+  return {
+    ...s,
+    categoriaId,
+    categoriaPadreId: categoriaId,
+    prioridadDefault: prioridad,
+    prioridadDefecto: prioridad,
+    tiempoEsperadoHoras: Number(s.tiempoEsperadoHoras) || 24,
+    activo,
+    estado: activo ? 'Activa' : 'Inactiva',
+  };
 };
 
-export const obtenerSnapshotCatalogo = () => snapshotCatalogo;
+export const normalizarAmbiente = (a) => {
+  if (!a) return null;
+  const activo = a.activo !== undefined ? Boolean(a.activo) : true;
+  return {
+    ...a,
+    nombre: a.nombre || a.tipo || a.codigo,
+    tipo: a.tipo || a.nombre || 'Ambiente',
+    piso: a.piso ?? '',
+    capacidad: a.capacidad ?? '—',
+    activo,
+  };
+};
 
-export const obtenerCategorias = () => [...categoriasMemoria];
+// Reconstruye la lista de técnicos con sus especialidades a partir de tecnicos-categorias
+export const agruparTecnicosDesdeAsignaciones = (asignaciones = [], usuariosExtra = []) => {
+  const mapa = new Map();
 
-export const obtenerSubcategorias = () => [...subcategoriasMemoria];
+  usuariosExtra
+    .filter((u) => u && u.rol === 'Técnico')
+    .forEach((u) => {
+      const norm = normalizarUsuario(u);
+      mapa.set(String(norm.id), { ...norm, especialidades: [...(norm.especialidades || [])] });
+    });
 
-export const obtenerAmbientes = () => [...ambientesMemoria];
+  asignaciones.forEach((item) => {
+    // Soporta tanto filas de TecnicoCategoria ({ tecnicoId, categoriaId, tecnico }) como usuarios con especialidades
+    if (Array.isArray(item.especialidades) && item.rol === 'Técnico') {
+      const norm = normalizarUsuario(item);
+      mapa.set(String(norm.id), {
+        ...norm,
+        especialidades: item.especialidades.map((e) => (typeof e === 'object' ? e.categoriaId : e)),
+      });
+      return;
+    }
 
-export const obtenerTecnicos = () => [...tecnicosMemoria];
+    const tecId = item.tecnicoId ?? item.tecnico?.id;
+    const catId = item.categoriaId ?? item.categoria?.id;
+    if (!tecId) return;
 
-// Contar tickets activos en curso desde el almacén compartido
-export const obtenerTicketsAbiertosPorCategoria = (categoriaId, tickets = leerTicketsCompartidos()) =>
+    const clave = String(tecId);
+    const base = item.tecnico
+      ? normalizarUsuario(item.tecnico)
+      : mapa.get(clave) || normalizarUsuario({ id: tecId, nombre: `Técnico #${tecId}`, rol: 'Técnico' });
+
+    const previo = mapa.get(clave) || { ...base, especialidades: [] };
+    const especialidades = new Set(previo.especialidades || []);
+    if (catId && item.activo !== false) especialidades.add(catId);
+    mapa.set(clave, { ...base, especialidades: Array.from(especialidades) });
+  });
+
+  return Array.from(mapa.values());
+};
+
+// ---------- Conteos de tickets activos ----------
+
+export const obtenerTicketsAbiertosPorCategoria = (categoriaId, tickets = []) =>
   tickets.filter(
-    (t) => t.categoriaId === categoriaId && ESTADOS_TICKET_ACTIVOS.includes(t.estado)
+    (t) => String(t.categoriaId) === String(categoriaId) && ESTADOS_TICKET_ACTIVOS.includes(t.estado)
   ).length;
 
-export const obtenerTicketsAbiertosPorSubcategoria = (subcategoriaId, tickets = leerTicketsCompartidos()) =>
+export const obtenerTicketsAbiertosPorSubcategoria = (subcategoriaId, tickets = []) =>
   tickets.filter(
-    (t) => t.subcategoriaId === subcategoriaId && ESTADOS_TICKET_ACTIVOS.includes(t.estado)
+    (t) => String(t.subcategoriaId) === String(subcategoriaId) && ESTADOS_TICKET_ACTIVOS.includes(t.estado)
   ).length;
 
-export const obtenerTicketsAbiertosPorAmbiente = (ambienteCodigo, ambienteId, tickets = leerTicketsCompartidos()) =>
+export const obtenerTicketsAbiertosPorAmbiente = (ambienteCodigo, ambienteId, tickets = []) =>
   tickets.filter((t) => {
-    const coincideId = ambienteId && t.ambienteId === ambienteId;
+    const coincideId = ambienteId && String(t.ambienteId) === String(ambienteId);
     const coincideCodigo =
       ambienteCodigo && (t.ambiente === ambienteCodigo || t.ambiente?.includes(ambienteCodigo));
-    const estaActivo = ESTADOS_TICKET_ACTIVOS.includes(t.estado);
-    return (coincideId || coincideCodigo) && estaActivo;
+    return (coincideId || coincideCodigo) && ESTADOS_TICKET_ACTIVOS.includes(t.estado);
   }).length;
 
-// Acciones sobre Categorías
-export const crearCategoria = ({ nombre, prioridadDefecto = 'Media', tiempoEsperadoHoras = 8, descripcion = '', estado = 'Activa' }) => {
-  const nuevoId = `CAT-${String(categoriasMemoria.length + 1).padStart(3, '0')}`;
-  const nueva = {
-    id: nuevoId,
-    nombre: nombre.trim(),
-    prioridadDefecto,
-    tiempoEsperadoHoras: Number(tiempoEsperadoHoras),
-    descripcion: descripcion.trim(),
-    estado,
-  };
-  categoriasMemoria = [nueva, ...categoriasMemoria];
-  guardarEnAlmacenamiento(CLAVE_CATEGORIAS, categoriasMemoria);
-  notificarCatalogo();
-  return nueva;
+// ---------- Endpoints REST (/api/catalogo) ----------
+
+export const listarCategoriasApi = async () => {
+  const res = await apiFetch('/catalogo/categorias');
+  return (res?.data || []).map(normalizarCategoria);
 };
 
-export const actualizarCategoria = (id, datos) => {
-  categoriasMemoria = categoriasMemoria.map((cat) => {
-    if (cat.id === id) {
-      return {
-        ...cat,
-        ...datos,
-        tiempoEsperadoHoras: datos.tiempoEsperadoHoras !== undefined ? Number(datos.tiempoEsperadoHoras) : cat.tiempoEsperadoHoras,
-      };
-    }
-    return cat;
+export const listarSubcategoriasApi = async () => {
+  const res = await apiFetch('/catalogo/subcategorias');
+  return (res?.data || []).map(normalizarSubcategoria);
+};
+
+export const listarAmbientesApi = async () => {
+  const res = await apiFetch('/catalogo/ambientes');
+  return (res?.data || []).map(normalizarAmbiente);
+};
+
+export const listarTecnicosCategoriasApi = async () => {
+  const res = await apiFetch('/catalogo/tecnicos-categorias');
+  return res?.data || [];
+};
+
+export const crearCategoriaApi = async ({ nombre, descripcion = '', estado = 'Activa', activo }) => {
+  const res = await apiFetch('/catalogo/categorias', {
+    method: 'POST',
+    body: JSON.stringify({
+      nombre: nombre.trim(),
+      descripcion: descripcion.trim(),
+      activo: activo !== undefined ? Boolean(activo) : estado === 'Activa',
+    }),
   });
-  guardarEnAlmacenamiento(CLAVE_CATEGORIAS, categoriasMemoria);
-  notificarCatalogo();
-  return categoriasMemoria.find((c) => c.id === id);
+  return normalizarCategoria(res?.data);
 };
 
-export const cambiarEstadoCategoria = (id, nuevoEstado) => {
-  categoriasMemoria = categoriasMemoria.map((cat) => (cat.id === id ? { ...cat, estado: nuevoEstado } : cat));
-  guardarEnAlmacenamiento(CLAVE_CATEGORIAS, categoriasMemoria);
-  notificarCatalogo();
-  return categoriasMemoria.find((c) => c.id === id);
+export const actualizarCategoriaApi = async (id, datos) => {
+  const payload = {
+    ...(datos.nombre !== undefined && { nombre: datos.nombre.trim() }),
+    ...(datos.descripcion !== undefined && { descripcion: datos.descripcion.trim() }),
+    ...(datos.activo !== undefined
+      ? { activo: Boolean(datos.activo) }
+      : datos.estado !== undefined
+      ? { activo: datos.estado === 'Activa' }
+      : {}),
+  };
+  const res = await apiFetch(`/catalogo/categorias/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  return normalizarCategoria(res?.data);
 };
 
-// Acciones sobre Subcategorías
-export const crearSubcategoria = ({
+export const crearSubcategoriaApi = async ({
   nombre,
   categoriaPadreId,
-  prioridadDefecto = 'Media',
-  tiempoEsperadoHoras = 4,
+  categoriaId,
+  prioridadDefecto,
+  prioridadDefault,
+  tiempoEsperadoHoras = 24,
   descripcion = '',
   estado = 'Activa',
+  activo,
 }) => {
-  const nuevoId = `SUB-${String(subcategoriasMemoria.length + 1).padStart(3, '0')}`;
-  const nueva = {
-    id: nuevoId,
-    categoriaPadreId,
-    nombre: nombre.trim(),
-    prioridadDefecto,
-    tiempoEsperadoHoras: Number(tiempoEsperadoHoras),
-    descripcion: descripcion.trim(),
-    estado,
-  };
-  subcategoriasMemoria = [...subcategoriasMemoria, nueva];
-  guardarEnAlmacenamiento(CLAVE_SUBCATEGORIAS, subcategoriasMemoria);
-  notificarCatalogo();
-  return nueva;
-};
-
-export const actualizarSubcategoria = (id, datos) => {
-  subcategoriasMemoria = subcategoriasMemoria.map((sub) => {
-    if (sub.id === id) {
-      return {
-        ...sub,
-        ...datos,
-        tiempoEsperadoHoras: datos.tiempoEsperadoHoras !== undefined ? Number(datos.tiempoEsperadoHoras) : sub.tiempoEsperadoHoras,
-      };
-    }
-    return sub;
+  const res = await apiFetch('/catalogo/subcategorias', {
+    method: 'POST',
+    body: JSON.stringify({
+      categoriaId: categoriaId ?? categoriaPadreId,
+      nombre: nombre.trim(),
+      descripcion: descripcion.trim(),
+      prioridadDefault: prioridadDefault || prioridadDefecto || 'Media',
+      tiempoEsperadoHoras: Number(tiempoEsperadoHoras) || 24,
+      activo: activo !== undefined ? Boolean(activo) : estado === 'Activa',
+    }),
   });
-  guardarEnAlmacenamiento(CLAVE_SUBCATEGORIAS, subcategoriasMemoria);
-  notificarCatalogo();
-  return subcategoriasMemoria.find((s) => s.id === id);
+  return normalizarSubcategoria(res?.data);
 };
 
-export const cambiarEstadoSubcategoria = (id, nuevoEstado) => {
-  subcategoriasMemoria = subcategoriasMemoria.map((sub) => (sub.id === id ? { ...sub, estado: nuevoEstado } : sub));
-  guardarEnAlmacenamiento(CLAVE_SUBCATEGORIAS, subcategoriasMemoria);
-  notificarCatalogo();
-  return subcategoriasMemoria.find((s) => s.id === id);
-};
-
-// Acciones sobre Ambientes
-export const crearAmbiente = ({ codigo, tipo = 'Aula', pabellon = 'A', piso = 1, sede = 'Campus Monterrico', capacidad = 30 }) => {
-  const nuevoId = `AMB-${String(ambientesMemoria.length + 1).padStart(3, '0')}`;
-  const nuevo = {
-    id: nuevoId,
-    codigo: codigo.trim().toUpperCase(),
-    tipo: tipo.trim(),
-    pabellon: pabellon.trim(),
-    piso: Number(piso) || 1,
-    sede: sede.trim() || 'Campus Monterrico',
-    capacidad: Number(capacidad) || 30,
+export const actualizarSubcategoriaApi = async (id, datos) => {
+  const payload = {
+    ...(datos.categoriaId !== undefined || datos.categoriaPadreId !== undefined
+      ? { categoriaId: datos.categoriaId ?? datos.categoriaPadreId }
+      : {}),
+    ...(datos.nombre !== undefined && { nombre: datos.nombre.trim() }),
+    ...(datos.descripcion !== undefined && { descripcion: datos.descripcion.trim() }),
+    ...(datos.prioridadDefault !== undefined || datos.prioridadDefecto !== undefined
+      ? { prioridadDefault: datos.prioridadDefault || datos.prioridadDefecto }
+      : {}),
+    ...(datos.tiempoEsperadoHoras !== undefined && {
+      tiempoEsperadoHoras: Number(datos.tiempoEsperadoHoras),
+    }),
+    ...(datos.activo !== undefined
+      ? { activo: Boolean(datos.activo) }
+      : datos.estado !== undefined
+      ? { activo: datos.estado === 'Activa' }
+      : {}),
   };
-  ambientesMemoria = [nuevo, ...ambientesMemoria];
-  guardarEnAlmacenamiento(CLAVE_AMBIENTES, ambientesMemoria);
-  notificarCatalogo();
-  return nuevo;
+  const res = await apiFetch(`/catalogo/subcategorias/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  return normalizarSubcategoria(res?.data);
 };
 
-// Matriz de Técnicos
-export const actualizarMatrizTecnicos = (nuevosTecnicos) => {
-  tecnicosMemoria = [...nuevosTecnicos];
-  guardarEnAlmacenamiento(CLAVE_TECNICOS, tecnicosMemoria);
-  notificarCatalogo();
-  return tecnicosMemoria;
+export const crearAmbienteApi = async ({
+  codigo,
+  tipo,
+  nombre,
+  pabellon = 'A',
+  piso = 1,
+  sede = 'Campus Monterrico',
+  capacidad,
+}) => {
+  const res = await apiFetch('/catalogo/ambientes', {
+    method: 'POST',
+    body: JSON.stringify({
+      codigo: codigo.trim().toUpperCase(),
+      sede: sede.trim() || 'Campus Monterrico',
+      pabellon: pabellon.trim(),
+      nombre: (nombre || tipo || codigo).trim(),
+      piso: piso !== undefined && piso !== null ? String(piso) : null,
+      ...(capacidad !== undefined && { capacidad: Number(capacidad) }),
+    }),
+  });
+  return normalizarAmbiente(res?.data);
 };
 
-// Invitar nuevo técnico
-export const invitarTecnico = ({ nombres, apellidos, correo, especialidades = [] }) => {
-  const nuevoId = `USR-${String(tecnicosMemoria.length + 10).padStart(3, '0')}`;
-  const nuevoTecnico = {
-    id: nuevoId,
-    nombres: nombres.trim(),
-    apellidos: apellidos.trim(),
-    correo: correo.trim().toLowerCase(),
-    rol: 'Técnico',
-    telefono: '',
-    especialidades: [...especialidades],
-    estado: 'Activo',
-  };
-  tecnicosMemoria = [...tecnicosMemoria, nuevoTecnico];
-  guardarEnAlmacenamiento(CLAVE_TECNICOS, tecnicosMemoria);
-  notificarCatalogo();
-  return nuevoTecnico;
+export const asignarTecnicoCategoriaApi = async (tecnicoId, categoriaId) => {
+  const res = await apiFetch('/catalogo/tecnicos-categorias', {
+    method: 'POST',
+    body: JSON.stringify({ tecnicoId, categoriaId }),
+  });
+  return res?.data;
 };
 
-// Exportar catálogo en formato CSV
-export const exportarCatalogoCSV = () => {
+// Exportar catálogo en formato CSV desde el estado actual
+export const exportarCatalogoCSV = (categorias = [], subcategorias = []) => {
   const filas = [
     ['TIPO', 'CODIGO', 'NOMBRE', 'CATEGORIA_PADRE', 'PRIORIDAD_DEFECTO', 'TIEMPO_ESPERADO_HORAS', 'ESTADO'],
   ];
 
-  categoriasMemoria.forEach((cat) => {
+  categorias.forEach((cat) => {
     filas.push([
       'CATEGORÍA',
       cat.id,
@@ -240,7 +257,7 @@ export const exportarCatalogoCSV = () => {
       cat.estado,
     ]);
 
-    const subs = subcategoriasMemoria.filter((s) => s.categoriaPadreId === cat.id);
+    const subs = subcategorias.filter((s) => String(s.categoriaPadreId) === String(cat.id));
     subs.forEach((sub) => {
       filas.push([
         'SUBCATEGORÍA',
@@ -265,4 +282,3 @@ export const exportarCatalogoCSV = () => {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 };
-

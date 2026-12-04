@@ -28,9 +28,13 @@ const Encabezado = () => {
     } else if (usuario?.rol === 'Técnico') {
       navigate(`/tecnico/bandeja?buscar=${encodeURIComponent(codigo)}`);
     } else {
-      // Usuario: va directo al detalle. Solo acepta el código completo (ej. TCK-2026-00131)
+      // Usuario: va directo al detalle. Acepta código completo (ej. TCK-2026-00131) o ID numérico
       const buscado = codigo.toUpperCase();
-      const ticket = tickets.find((t) => t.usuarioId === usuario?.id && t.id === buscado);
+      const ticket = tickets.find(
+        (t) =>
+          String(t.usuarioId) === String(usuario?.id) &&
+          (String(t.codigo || '').toUpperCase() === buscado || String(t.id).toUpperCase() === buscado)
+      );
       if (ticket) {
         setBusqueda('');
         setErrorBusqueda('');

@@ -1,5 +1,6 @@
-import React, { useSyncExternalStore } from 'react';
+import React from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useCatalogo } from '../../context/CatalogoContext';
 import { useTickets } from '../../context/TicketsContext';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
@@ -7,11 +8,6 @@ import {
   contarEncuestasPendientes,
   encuestasDeUsuario,
 } from '../../features/registro_seguimiento_tickets/servicioTickets';
-import {
-  obtenerSnapshotCatalogo,
-  suscribirCatalogo,
-} from '../../features/catalogo/servicioCatalogo';
-import { obtenerUsuarios } from '../../features/auth/servicioAuth';
 
 const ConteoMisTickets = ({ usuarioId }) => {
   const { tickets } = useTickets();
@@ -31,8 +27,8 @@ const ConteoEncuestas = ({ usuarioId, tipo }) => {
 
 const NavegacionSidebar = () => {
   const { usuario, cerrarSesion } = useAuth();
-  const { tickets } = useTickets();
-  const catalogo = useSyncExternalStore(suscribirCatalogo, obtenerSnapshotCatalogo);
+  const { categorias, ambientes } = useCatalogo();
+  const { tickets, usuariosPorId } = useTickets();
   const navigate = useNavigate();
 
   if (!usuario) return null;
@@ -42,18 +38,18 @@ const NavegacionSidebar = () => {
     navigate('/login');
   };
 
-  // Contadores calculados desde datos reales para Supervisor
+  // Contadores calculados desde el estado sincronizado con la API para Supervisor
   const estadosEnCola = ['Abierto', 'Reabierto', 'En atención', 'En espera'];
   const conteoCola = tickets.filter((t) => estadosEnCola.includes(t.estado)).length;
   const conteoBandejas = tickets.filter(
     (t) => t.tecnicoAsignadoId && estadosEnCola.includes(t.estado)
   ).length;
-  const conteoCategoriasActivas = catalogo.categorias.filter((c) => c.estado === 'Activa').length;
-  const conteoAmbientes = catalogo.ambientes.length;
-  const conteoUsuarios = obtenerUsuarios().length;
+  const conteoCategoriasActivas = categorias.filter((c) => c.estado === 'Activa').length;
+  const conteoAmbientes = ambientes.length;
+  const conteoUsuarios = Object.keys(usuariosPorId || {}).length;
 
-  // Contadores calculados desde datos reales para Técnico
-  const ticketsTecnico = tickets.filter((t) => t.tecnicoAsignadoId === usuario.id);
+  // Contadores calculados desde el estado sincronizado con la API para Técnico
+  const ticketsTecnico = tickets.filter((t) => String(t.tecnicoAsignadoId) === String(usuario.id));
   const conteoBandejaTecnico = ticketsTecnico.filter((t) =>
     estadosEnCola.includes(t.estado)
   ).length;

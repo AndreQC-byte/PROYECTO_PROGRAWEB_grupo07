@@ -5,8 +5,8 @@ import EtiquetaPrioridad from "../../components/common/EtiquetaPrioridad";
 import EtiquetaEstado from "../../components/common/EtiquetaEstado";
 import SinTickets from "./SinTickets";
 import { useAuth } from "../../context/AuthContext";
+import { useCatalogo } from "../../context/CatalogoContext";
 import { useTickets } from "../../context/TicketsContext";
-import { obtenerCategorias } from "../catalogo/servicioCatalogo";
 import {
     ESTADOS,
     PRIORIDADES,
@@ -15,11 +15,6 @@ import {
     formatearDia,
     ticketsDeUsuario,
 } from "./servicioTickets";
-import {
-    obtenerAmbiente,
-    obtenerCategoria,
-    obtenerSubcategoria,
-} from "../atencion_cierre_tickets/servicioAtencion";
 
 const POR_PAGINA = 8;
 const MAX_SUGERENCIAS = 8;
@@ -37,7 +32,8 @@ const leerFecha = (texto) => {
 
 function MisTickets() {
     const { usuario } = useAuth();
-    const { tickets } = useTickets();
+    const { categorias, subcategorias, ambientes } = useCatalogo();
+    const { tickets, cargando, errorCarga } = useTickets();
 
     const [texto, setTexto] = useState("");
     const [abierto, setAbierto] = useState(false);
@@ -51,14 +47,14 @@ function MisTickets() {
         () => [
             { campo: "estado", valor: "en curso", etiqueta: "Estado: en curso" },
             ...ESTADOS.map((e) => ({ campo: "estado", valor: e, etiqueta: `Estado: ${e}` })),
-            ...obtenerCategorias().map((c) => ({
+            ...categorias.map((c) => ({
                 campo: "categoriaId",
                 valor: c.id,
                 etiqueta: `Categoría: ${c.nombre}`,
             })),
             ...PRIORIDADES.map((p) => ({ campo: "prioridad", valor: p, etiqueta: `Prioridad: ${p}` })),
         ],
-        []
+        [categorias]
     );
 
     const sugerencias = useMemo(() => {
@@ -99,7 +95,17 @@ function MisTickets() {
     const inicio = (paginaActual - 1) * POR_PAGINA;
     const visibles = resultado.slice(inicio, inicio + POR_PAGINA);
 
-    if (mios.length === 0) return <SinTickets />;
+    if (cargando) {
+        return (
+            <div className="mis-tickets">
+                <div className="catalogo-vacio-caja">
+                    <p className="catalogo-vacio-desc">Cargando tus tickets desde el servidor...</p>
+                </div>
+            </div>
+        );
+    }
+
+    if (mios.length === 0 && !errorCarga) return <SinTickets />;
 
     function agregarFiltro(opcion) {
         setFiltros((prev) => [...prev.filter((f) => f.campo !== opcion.campo), opcion]);
@@ -142,6 +148,12 @@ function MisTickets() {
 
     return (
         <div className="mis-tickets">
+            {errorCarga && (
+                <div className="notificacion-banner notificacion-error" role="alert">
+                    <span>{errorCarga}</span>
+                </div>
+            )}
+
             <div className="principal">
                 <div>
                     <h1>Mis tickets</h1>
@@ -239,28 +251,35 @@ function MisTickets() {
                             </tr>
                         )}
 
-                        {visibles.map((t) => (
-                            <tr key={t.id}>
-                                <td>
-                                    <Link to={`/mis-tickets/${t.id}`} className="codigoticket">
-                                        {t.id}
-                                    </Link>
-                                </td>
-                                <td>{t.asunto}</td>
-                                <td>
-                                    {obtenerCategoria(t.categoriaId)?.nombre} -{" "}
-                                    {obtenerSubcategoria(t.subcategoriaId)?.nombre}
-                                </td>
-                                <td className="ambiente">{obtenerAmbiente(t.ambienteId)?.codigo}</td>
-                                <td>{formatearDia(t.fechaRegistro)}</td>
-                                <td>
-                                    <EtiquetaPrioridad prioridad={t.prioridad} />
-                                </td>
-                                <td>
-                                    <EtiquetaEstado estado={t.estado} />
-                                </td>
-                            </tr>
-                        ))}
+                        {visibles.map((t) => {
+                            const cat = t.categoria || categorias.find((c) => String(c.id) === String(t.categoriaId));
+                            const sub = t.subcategoria || subcategorias.find((s) => String(s.id) === String(t.subcategoriaId));
+                            const amb = t.ambiente || ambientes.find((a) => String(a.id) === String(t.ambienteId));
+                            const codigo = t.codigo || t.id;
+
+                            return (
+                                <tr key={t.id}>
+                                    <td>
+                                        <Link to={`/mis-tickets/${codigo}`} className="codigoticket">
+                                            {codigo}
+                                        </Link>
+                                    </td>
+                                    <td>{t.asunto}</td>
+                                    <td>
+                                        {cat?.nombre || ""}
+                                        {sub?.nombre ? ` - ${sub.nombre}` : ""}
+                                    </td>
+                                    <td className="ambiente">{amb?.codigo || ""}</td>
+                                    <td>{formatearDia(t.fechaRegistro)}</td>
+                                    <td>
+                                        <EtiquetaPrioridad prioridad={t.prioridad} />
+                                    </td>
+                                    <td>
+                                        <EtiquetaEstado estado={t.estado} />
+                                    </td>
+                                </tr>
+                            );
+                        })}
                     </tbody>
                 </table>
 

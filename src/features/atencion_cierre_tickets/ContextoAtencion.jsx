@@ -4,12 +4,12 @@ import { useTickets } from '../../context/TicketsContext';
 
 const ContextoAtencion = createContext();
 
-// Fachada de atención sobre el contexto único compartido (TicketsContext) para notificaciones y acciones de HU-5.
 export const ProveedorAtencion = ({ children }) => {
   const { usuario } = useAuth();
   const {
     tickets,
     historiales,
+    usuariosPorId,
     ahora,
     agregarEntradaBitacora: agregarEntradaCompartida,
     cambiarEstadoTicket,
@@ -39,6 +39,7 @@ export const ProveedorAtencion = ({ children }) => {
       value={{
         tickets,
         historiales,
+        usuariosPorId,
         ahora,
         notificar,
         agregarEntradaBitacora,
