@@ -38,7 +38,7 @@ const descargarArchivo = (nombre, contenido) => {
 
 // Vista 6.3: promedios de satisfacción por técnico y comentarios recibidos en un periodo
 export default function SatisfaccionSupervisor() {
-  const { categorias } = useCatalogo();
+  const { categorias, tecnicos } = useCatalogo();
   const { tickets, usuariosPorId } = useTickets();
   const { encuestas, ahora, notificar } = useEncuestas();
   const [periodo, setPeriodo] = useState(() => periodoUltimosDias(30, ahora));
@@ -78,64 +78,135 @@ export default function SatisfaccionSupervisor() {
     };
   }, [periodo.desde, periodo.hasta]);
 
+  const resolverNombreTecnico = (tecnicoId, fallback) => {
+    const tec =
+      tecnicos.find((t) => String(t.id) === String(tecnicoId)) ||
+      usuariosPorId[String(tecnicoId)];
+    if (tec?.nombre) return tec.nombre;
+    if (fallback) return fallback;
+    return tecnicoId ? `Técnico #${tecnicoId}` : 'Sin asignar';
+  };
+
+  const resolverCategoriaPrincipalTecnico = (tecnicoId) => {
+    const tec = tecnicos.find((t) => String(t.id) === String(tecnicoId));
+    const primeraCatId = tec?.especialidades?.[0];
+    if (primeraCatId) {
+      const cat = categorias.find((c) => String(c.id) === String(primeraCatId));
+      if (cat?.nombre) return cat.nombre;
+    }
+    const ticketTec = tickets.find((t) => String(t.tecnicoAsignadoId) === String(tecnicoId));
+    if (ticketTec?.categoria?.nombre) return ticketTec.categoria.nombre;
+    const catTicket = categorias.find((c) => String(c.id) === String(ticketTec?.categoriaId));
+    return catTicket?.nombre || 'General';
+  };
+
   const contextoDatos = { tickets, categorias, usuariosPorId };
 
-  // Fallback calculado si el backend no devuelve agregados precalculados
+  // Respaldo local en caso no existan métricas del backend
   const enPeriodo = filtrarPorPeriodo(encuestas, periodo);
   const resumenLocal = resumenSatisfaccion(enPeriodo);
   const filasLocal = promediosPorTecnico(enPeriodo, contextoDatos);
   const hallazgosLocal = hallazgosDelPeriodo(enPeriodo, contextoDatos);
 
-  const resumen = metricasApi?.resumen
+  // Tickets cerrados en el periodo para calcular tasa de respuesta real cuando el backend devuelve totalEncuestas
+  const cerradosEnPeriodo = tickets.filter((t) => {
+    if (t.estado !== 'Cerrado') return false;
+    const dia = diaEnLima(t.fechaCierre || t.fechaRegistro);
+    return dia >= periodo.desde && dia <= periodo.hasta;
+  }).length;
+
+  // Mapeo exacto de EncuestaRepository.obtenerMetricas(): { resumenGeneral, porTecnico, porCategoria }
+  const resumenBackend = metricasApi?.resumenGeneral || metricasApi?.resumen || null;
+  const totalBackend = resumenBackend ? Number(resumenBackend.totalEncuestas ?? resumenBackend.respondidas ?? 0) : null;
+  const promedioBackend =
+    resumenBackend && resumenBackend.promedioGeneral !== null && resumenBackend.promedioGeneral !== undefined
+      ? Number(resumenBackend.promedioGeneral)
+      : null;
+
+  const resumen = resumenBackend
     ? {
-        respondidas: metricasApi.resumen.respondidas ?? metricasApi.resumen.total ?? 0,
-        tasaRespuesta: metricasApi.resumen.tasaRespuesta ?? 100,
-        promedioGeneral: metricasApi.resumen.promedioGeneral ?? null,
+        respondidas: Number.isNaN(totalBackend) ? 0 : totalBackend,
+        tasaRespuesta:
+          cerradosEnPeriodo > 0
+            ? Math.min(100, Math.round((totalBackend / cerradosEnPeriodo) * 100))
+            : totalBackend > 0
+            ? 100
+            : 0,
+        promedioGeneral: promedioBackend !== null && !Number.isNaN(promedioBackend) ? promedioBackend : null,
       }
-    : metricasApi && typeof metricasApi.totalEncuestas === 'number'
-      ? {
-          respondidas: metricasApi.totalEncuestas,
-          tasaRespuesta: metricasApi.tasaRespuesta ?? 100,
-          promedioGeneral:
-            metricasApi.promedioGeneral !== null && metricasApi.promedioGeneral !== undefined
-              ? Number(metricasApi.promedioGeneral)
-              : null,
-        }
-      : resumenLocal;
+    : resumenLocal;
 
   const filas = Array.isArray(metricasApi?.porTecnico)
-    ? metricasApi.porTecnico.map((item) => {
-        const prom = item.promedio !== undefined ? Number(item.promedio) : Number(item.general ?? 0);
-        return {
-          tecnicoId: item.tecnicoId ?? item.id ?? item.tecnico,
-          tecnico: item.tecnico?.nombre || item.nombreTecnico || item.tecnico || 'Técnico',
-          categoriaPrincipal: item.categoriaPrincipal || item.categoria || 'General',
-          general: Number.isNaN(prom) ? null : prom,
-          aspectos: item.aspectos || {
-            puntajeRapidez: Number.isNaN(prom) ? null : prom,
-            puntajeTrato: Number.isNaN(prom) ? null : prom,
-            puntajeSolucion: Number.isNaN(prom) ? null : prom,
-          },
-          encuestas: Number(item.encuestas ?? item.cantidad ?? item.total ?? 0),
-        };
-      })
+    ? metricasApi.porTecnico
+        .map((item) => {
+          const prom =
+            item.promedio !== undefined && item.promedio !== null
+              ? Number(item.promedio)
+              : item.general !== undefined && item.general !== null
+              ? Number(item.general)
+              : null;
+          const promValido = prom !== null && !Number.isNaN(prom) ? prom : null;
+          return {
+            tecnicoId: item.tecnicoId ?? item.id,
+            tecnico: resolverNombreTecnico(
+              item.tecnicoId ?? item.id,
+              item.tecnico?.nombre || item.nombreTecnico
+            ),
+            categoriaPrincipal:
+              item.categoriaPrincipal ||
+              item.categoria?.nombre ||
+              resolverCategoriaPrincipalTecnico(item.tecnicoId ?? item.id),
+            general: promValido,
+            aspectos: item.aspectos || {
+              puntajeRapidez: promValido,
+              puntajeTrato: promValido,
+              puntajeSolucion: promValido,
+            },
+            encuestas: Number(item.totalEncuestas ?? item.encuestas ?? item.cantidad ?? 0),
+          };
+        })
+        .sort((a, b) => a.tecnico.localeCompare(b.tecnico, 'es'))
     : filasLocal;
 
-  const hallazgos = metricasApi?.hallazgos || hallazgosLocal;
+  // Hallazgo de categoría con menor promedio directo desde metricasApi.porCategoria
+  const hallazgosDesdeApi =
+    Array.isArray(metricasApi?.porCategoria) && metricasApi.porCategoria.length > 0
+      ? (() => {
+          const categoriasOrdenadas = metricasApi.porCategoria
+            .map((c) => {
+              const catObj = categorias.find((cat) => String(cat.id) === String(c.categoriaId));
+              return {
+                nombre: c['categoria.nombre'] || c.categoria?.nombre || catObj?.nombre || 'Sin categoría',
+                promedio: Number(c.promedio),
+              };
+            })
+            .filter((c) => !Number.isNaN(c.promedio))
+            .sort((a, b) => a.promedio - b.promedio);
+          return categoriasOrdenadas.length > 0
+            ? { categoria: categoriasOrdenadas[0], aspecto: null }
+            : null;
+        })()
+      : null;
 
-  // Normalizar comentarios del backend y aplicar filtro de puntaje en memoria
-  const comentariosNormalizados = comentariosApi.length > 0
-    ? comentariosApi
-        .filter((c) => (c.comentario || '').trim().length > 0)
-        .map((c) => ({
-          id: c.id,
-          puntaje: Number(c.calificacion ?? c.puntaje ?? c.puntajeGeneral ?? 0),
-          categoria: c.categoria?.nombre || c.categoriaNombre || c.categoria || 'Sin categoría',
-          tecnico: c.tecnico?.nombre || c.tecnicoNombre || c.tecnico || 'Sin asignar',
-          fecha: c.updatedAt || c.createdAt || c.fecha || c.fechaRespuesta,
-          comentario: (c.comentario || '').trim(),
-        }))
-    : comentariosRecibidos(enPeriodo, 'todos', contextoDatos);
+  const hallazgos = metricasApi?.hallazgos || hallazgosDesdeApi || hallazgosLocal;
+
+  // Normalizar comentarios del backend (EncuestaRepository.listarComentarios incluye categoria y tecnicoId)
+  const comentariosNormalizados =
+    comentariosApi.length > 0
+      ? comentariosApi
+          .filter((c) => (c.comentario || '').trim().length > 0)
+          .map((c) => {
+            const catObj = categorias.find((cat) => String(cat.id) === String(c.categoriaId));
+            return {
+              id: c.id,
+              puntaje: Number(c.calificacion ?? c.puntaje ?? c.puntajeGeneral ?? 0),
+              categoria: c.categoria?.nombre || c.categoriaNombre || catObj?.nombre || 'Sin categoría',
+              tecnico: resolverNombreTecnico(c.tecnicoId, c.tecnico?.nombre || c.tecnicoNombre),
+              fecha: c.updatedAt || c.createdAt || c.fecha || c.fechaRespuesta,
+              comentario: (c.comentario || '').trim(),
+            };
+          })
+      : comentariosRecibidos(enPeriodo, 'todos', contextoDatos);
 
   const filtroActual = FILTROS_PUNTAJE.find((f) => f.valor === filtroPuntaje) || FILTROS_PUNTAJE[0];
   const comentarios = comentariosNormalizados.filter(

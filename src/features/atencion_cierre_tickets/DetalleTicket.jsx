@@ -62,6 +62,7 @@ export default function DetalleTicket() {
   const categoria = ticket.categoria || categorias.find((c) => String(c.id) === String(ticket.categoriaId));
   const subcategoria = ticket.subcategoria || subcategorias.find((s) => String(s.id) === String(ticket.subcategoriaId));
   const cerrado = ticket.estado === 'Cerrado';
+  const bloqueadoBitacora = cerrado || ticket.estado === 'Cancelado';
   const plazo = calcularEstadoPlazo(ticket, eventos, ahora);
   const duraciones = calcularDuraciones(eventos, ahora);
   const actual = duraciones[duraciones.length - 1];
@@ -154,8 +155,12 @@ export default function DetalleTicket() {
 
       <div className="atc-rejilla">
         <Bitacora entradas={entradas} conFiltro>
-          {cerrado ? (
-            <p className="atc-aviso-info">Este ticket está cerrado: la bitácora ya no admite nuevas entradas.</p>
+          {bloqueadoBitacora ? (
+            <p className="atc-aviso-info">
+              {cerrado
+                ? 'Este ticket está cerrado: la bitácora ya no admite nuevas entradas.'
+                : 'Este ticket fue cancelado: la bitácora ya no admite nuevas entradas.'}
+            </p>
           ) : (
             <form className={`atc-nueva-entrada ${esInterna ? 'atc-nueva-entrada-interna' : ''}`} onSubmit={guardarEntrada} noValidate>
               <div className="atc-pestanas">

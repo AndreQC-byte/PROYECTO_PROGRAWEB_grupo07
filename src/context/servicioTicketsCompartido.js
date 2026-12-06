@@ -33,8 +33,19 @@ export const puedeCancelar = (ticket) =>
 export const normalizarTicketApi = (t) => {
   if (!t) return null;
   const tecnicoAsignadoId = t.tecnicoAsignadoId ?? t.tecnicoId ?? t.tecnico?.id ?? null;
-  const bitacora = Array.isArray(t.bitacora) ? t.bitacora : Array.isArray(t.entradasBitacora) ? t.entradasBitacora : [];
+  const rawBitacora = Array.isArray(t.bitacora)
+    ? t.bitacora
+    : Array.isArray(t.entradasBitacora)
+    ? t.entradasBitacora
+    : [];
+  const bitacora = rawBitacora
+    .map((b) => ({
+      ...b,
+      autor: b.autor ? normalizarUsuario(b.autor) : null,
+    }))
+    .sort((a, b) => new Date(a.fecha || 0) - new Date(b.fecha || 0));
   const historiales = Array.isArray(t.historiales) ? t.historiales : Array.isArray(t.historial) ? t.historial : null;
+  const fechaRetornoEstimada = t.fechaRetornoEstimada || t.fechaEstimadaRetorno || null;
 
   return {
     ...t,
@@ -47,6 +58,8 @@ export const normalizarTicketApi = (t) => {
     tecnicoAsignadoId,
     tecnicoId: tecnicoAsignadoId,
     fechaRegistro: t.fechaRegistro || t.createdAt || new Date().toISOString(),
+    fechaRetornoEstimada,
+    fechaEstimadaRetorno: fechaRetornoEstimada,
     tiempoEsperadoHoras: Number(t.tiempoEsperadoHoras || t.subcategoria?.tiempoEsperadoHoras || 24),
     creador: t.creador ? normalizarUsuario(t.creador) : t.usuario ? normalizarUsuario(t.usuario) : null,
     tecnico: t.tecnico ? normalizarUsuario(t.tecnico) : t.tecnicoAsignado ? normalizarUsuario(t.tecnicoAsignado) : null,
@@ -150,6 +163,7 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       estado: 'Abierto',
       fecha: ticket.fechaRegistro,
       autorId: ticket.usuarioId,
+      autor: ticket.creador || null,
       detalle: `prioridad inicial ${(ticket.prioridad || 'Media').toLowerCase()}`,
     },
   ];
@@ -159,10 +173,41 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       estado: 'Asignado',
       fecha: ticket.fechaAsignacion,
       autorId: null,
-      detalle: '',
+      detalle: ticket.notaAsignacion || '',
     });
   }
 
+  // Extrae transiciones reales registradas por HU-5 en la tabla bitacoras
+  const tiposEstado = ['Cambio de Estado', 'Solución', 'Reapertura'];
+  const transicionesBitacora = (ticket.bitacora || [])
+    .filter((b) => tiposEstado.includes(b.tipo) && b.estadoNuevo)
+    .sort((a, b) => new Date(a.fecha || 0) - new Date(b.fecha || 0));
+
+  if (transicionesBitacora.length > 0) {
+    transicionesBitacora.forEach((b) => {
+      eventos.push({
+        estado: b.estadoNuevo,
+        fecha: b.fecha,
+        autorId: b.autorId,
+        autor: b.autor || null,
+        detalle: b.mensaje || '',
+      });
+    });
+
+    if (ticket.estado === 'Cancelado' && !eventos.some((e) => e.estado === 'Cancelado')) {
+      eventos.push({
+        estado: 'Cancelado',
+        fecha: ticket.fechaCancelacion || ticket.fechaRegistro,
+        autorId: ticket.usuarioId,
+        autor: ticket.creador || null,
+        detalle: 'cancelado por el usuario',
+      });
+    }
+
+    return eventos;
+  }
+
+  // Respaldo para tickets semilla que aún no tienen entradas de transición en bitacora
   if (ticket.estado !== 'Abierto' && ticket.estado !== 'Cancelado') {
     const primera = (ticket.bitacora || []).find(
       (b) => String(b.autorId) === String(ticket.tecnicoAsignadoId)
@@ -171,6 +216,7 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       estado: 'En atención',
       fecha: primera?.fecha || ticket.fechaAsignacion || ticket.fechaRegistro,
       autorId: ticket.tecnicoAsignadoId,
+      autor: ticket.tecnico || null,
       detalle: '',
     });
   }
@@ -183,6 +229,7 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       estado: 'En espera',
       fecha: ticket.fechaEspera || ticket.fechaAsignacion || ticket.fechaRegistro,
       autorId: ticket.tecnicoAsignadoId,
+      autor: ticket.tecnico || null,
       detalle: [ticket.motivoEspera, retorno].filter(Boolean).join(' · '),
     });
   } else if (ticket.estado === 'Resuelto') {
@@ -190,7 +237,8 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       estado: 'Resuelto',
       fecha: ticket.fechaResolucion || ticket.fechaAsignacion || ticket.fechaRegistro,
       autorId: ticket.tecnicoAsignadoId,
-      detalle: '',
+      autor: ticket.tecnico || null,
+      detalle: ticket.solucion || '',
     });
   } else if (ticket.estado === 'Cerrado') {
     const encuesta = encuestas.find((e) => String(e.ticketId) === String(ticket.id));
@@ -198,13 +246,15 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       estado: 'Cerrado',
       fecha: ticket.fechaCierre || encuesta?.fechaEnvio || ticket.fechaAsignacion || ticket.fechaRegistro,
       autorId: ticket.tecnicoAsignadoId,
-      detalle: 'encuesta habilitada para el usuario',
+      autor: ticket.tecnico || null,
+      detalle: ticket.solucion || 'encuesta habilitada para el usuario',
     });
   } else if (ticket.estado === 'Reabierto') {
     eventos.push({
       estado: 'Reabierto',
       fecha: ticket.fechaReapertura || ticket.fechaRegistro,
       autorId: ticket.usuarioId,
+      autor: ticket.creador || null,
       detalle: ticket.motivoReapertura || '',
     });
   } else if (ticket.estado === 'Cancelado') {
@@ -212,6 +262,7 @@ export const construirHistorialInicial = (ticket, encuestas = []) => {
       estado: 'Cancelado',
       fecha: ticket.fechaCancelacion || ticket.fechaRegistro,
       autorId: ticket.usuarioId,
+      autor: ticket.creador || null,
       detalle: 'cancelado por el usuario',
     });
   }

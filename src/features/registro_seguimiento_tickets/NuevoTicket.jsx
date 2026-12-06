@@ -113,6 +113,16 @@ function NuevoTicket() {
             return;
         }
 
+        if (!asunto.trim() || asunto.trim().length > 200) {
+            setErrorRegistro("El asunto es obligatorio y no puede superar los 200 caracteres.");
+            return;
+        }
+
+        if (!descripcion.trim() || descripcion.trim().length > 500) {
+            setErrorRegistro("La descripción es obligatoria y no puede superar los 500 caracteres.");
+            return;
+        }
+
         const repetido = buscarDuplicado(tickets, ambienteEncontrado.id, categoriaActualId);
         if (repetido) {
             setDuplicado(repetido);
@@ -123,9 +133,9 @@ function NuevoTicket() {
         try {
             const nuevo = await registrarTicket({
                 usuarioId: usuario.id,
-                categoriaId: subcategoria.categoriaPadreId || categoriaActualId,
-                subcategoriaId: subcategoria.id,
-                ambienteId: ambienteEncontrado.id,
+                categoriaId: Number(subcategoria.categoriaPadreId || categoriaActualId),
+                subcategoriaId: Number(subcategoria.id),
+                ambienteId: Number(ambienteEncontrado.id),
                 asunto: asunto.trim(),
                 descripcion: descripcion.trim(),
                 evidencia: evidencia ? { nombre: evidencia.nombre, url: evidencia.url } : null,

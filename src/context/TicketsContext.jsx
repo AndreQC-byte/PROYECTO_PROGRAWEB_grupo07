@@ -32,7 +32,8 @@ export const ProveedorTickets = ({ children }) => {
       return [];
     }
     try {
-      const res = await apiFetch('/tickets');
+      const ruta = usuario.rol === 'Usuario' ? '/tickets/mis-tickets' : '/tickets';
+      const res = await apiFetch(ruta);
       const lista = (res?.data || res || []).map(normalizarTicketApi);
       setTickets(lista);
       setErrorCarga(null);
@@ -143,14 +144,31 @@ export const ProveedorTickets = ({ children }) => {
   // ---------- Acciones asíncronas sobre el API REST ----------
 
   const registrarTicket = useCallback(async (datos) => {
+    const payload = {
+      asunto: String(datos.asunto || '').trim(),
+      descripcion: String(datos.descripcion || '').trim(),
+      categoriaId: Number(datos.categoriaId),
+      subcategoriaId: Number(datos.subcategoriaId),
+      ambienteId: Number(datos.ambienteId),
+    };
     const res = await apiFetch('/tickets', {
       method: 'POST',
-      body: JSON.stringify(datos),
+      body: JSON.stringify(payload),
     });
     const nuevo = normalizarTicketApi(res?.data || res);
     await recargarTickets();
     return nuevo;
   }, [recargarTickets]);
+
+  const obtenerTicketPorId = useCallback(async (ticketId) => {
+    const res = await apiFetch(`/tickets/${ticketId}`);
+    return normalizarTicketApi(res?.data || res);
+  }, []);
+
+  const obtenerBitacoraTicket = useCallback(async (ticketId) => {
+    const res = await apiFetch(`/tickets/${ticketId}/bitacora`);
+    return res?.data || [];
+  }, []);
 
   const agregarEntradaBitacora = useCallback(async (ticketId, _autorId, tipo, mensaje) => {
     await apiFetch(`/tickets/${ticketId}/bitacora`, {
@@ -188,9 +206,17 @@ export const ProveedorTickets = ({ children }) => {
   }, [recargarTickets]);
 
   const asignarTickets = useCallback(async (ticketIds, tecnicoId, nota = '', motivoReasignacion = '') => {
+    const payload = {
+      ticketIds,
+      tecnicoId: Number(tecnicoId),
+      ...(nota && String(nota).trim() ? { nota: String(nota).trim() } : {}),
+      ...(motivoReasignacion && String(motivoReasignacion).trim()
+        ? { motivoReasignacion: String(motivoReasignacion).trim() }
+        : {}),
+    };
     await apiFetch('/tickets/asignar', {
       method: 'PATCH',
-      body: JSON.stringify({ ticketIds, tecnicoId, nota, motivoReasignacion }),
+      body: JSON.stringify(payload),
     });
     await recargarTickets();
   }, [recargarTickets]);
@@ -258,6 +284,8 @@ export const ProveedorTickets = ({ children }) => {
         errorCarga,
         ahora,
         recargarTodo,
+        obtenerTicketPorId,
+        obtenerBitacoraTicket,
         registrarTicket,
         agregarComentario,
         cancelarTicket,

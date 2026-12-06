@@ -15,13 +15,13 @@ export default function Landing() {
           </p>
           <div className="auth-acciones">
             <Link className="auth-btn btn-primario" to="/login">Registrar un ticket</Link>
-            <a className="auth-btn btn-secundario" href="#">Ver cómo reportar</a>
+            <a className="auth-btn btn-secundario" href="#como-reportar">Ver cómo reportar</a>
           </div>
         </div>
         <img className="auth-foto" src={tecnicoAula} alt="Técnico atendiendo un aula del campus" />
       </section>
 
-      <section className="auth-info">
+      <section id="como-reportar" className="auth-info">
         <div className="auth-tarjeta">
           <h3>Qué se reporta</h3>
           <p>Audiovisuales, climatización, redes, mobiliario, eléctrico, limpieza y cerraduras.</p>

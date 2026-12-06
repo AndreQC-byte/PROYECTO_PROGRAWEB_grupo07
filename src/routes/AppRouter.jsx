@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 // Módulo compartido de Layout
@@ -225,9 +225,9 @@ const AppRouter = () => {
               <p style={{ fontSize: '18px', color: 'var(--color-text-muted)', margin: '16px 0 24px' }}>
                 No encontramos la página que buscas.
               </p>
-              <a href="/dashboard" className="btn-primario" style={{ textDecoration: 'none' }}>
+              <Link to="/dashboard" className="btn-primario" style={{ textDecoration: 'none' }}>
                 Ir al inicio
-              </a>
+              </Link>
             </div>
           }
         />
