@@ -55,10 +55,8 @@ const FormularioCategoria = () => {
         setDescripcion(sub.descripcion || '');
         setActiva(sub.estado === 'Activa');
       }
-    } else if (categoriasPadre.length > 0 && !categoriaPadreId) {
-      setCategoriaPadreId(String(categoriasPadre[0].id));
     }
-  }, [id, categoriasPadre, subcategorias, categoriaPadreId]);
+  }, [id, categoriasPadre, subcategorias]);
 
   const validarCampos = () => {
     const nuevosErrores = {};
@@ -227,7 +225,7 @@ const FormularioCategoria = () => {
                   key={pri}
                   type="button"
                   className={`catalogo-btn-prioridad-opcion ${
-                    prioridadDefecto === pri ? `seleccionada-${pri}` : ''
+                    prioridadDefecto === pri ? `seleccionada-${pri.normalize('NFD').replace(/[\u0300-\u036f]/g, '')}` : ''
                   }`}
                   onClick={() => setPrioridadDefecto(pri)}
                   disabled={guardando}
