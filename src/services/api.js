@@ -1,5 +1,4 @@
-// URL base del API REST. Para el despliegue en Vercel, reemplaza este valor por la URL pública de tu backend (ej. 'https://tu-api.vercel.app/api').
-export const URI = 'http://localhost:3000/api';
+export const URI = 'https://proyectos-progra-web-back-grupo07.vercel.app/api';
 
 const API_URL = URI.replace(/\/+$/, '');
 
