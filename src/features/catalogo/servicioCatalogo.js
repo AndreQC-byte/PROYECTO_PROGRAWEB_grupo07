@@ -102,8 +102,14 @@ export const obtenerTicketsAbiertosPorSubcategoria = (subcategoriaId, tickets = 
 export const obtenerTicketsAbiertosPorAmbiente = (ambienteCodigo, ambienteId, tickets = []) =>
   tickets.filter((t) => {
     const coincideId = ambienteId && String(t.ambienteId) === String(ambienteId);
+    const codigoTicket =
+      typeof t.ambiente === 'string'
+        ? t.ambiente
+        : t.ambiente?.codigo || '';
     const coincideCodigo =
-      ambienteCodigo && (t.ambiente === ambienteCodigo || t.ambiente?.includes(ambienteCodigo));
+      Boolean(ambienteCodigo) &&
+      Boolean(codigoTicket) &&
+      (codigoTicket === ambienteCodigo || codigoTicket.includes(ambienteCodigo));
     return (coincideId || coincideCodigo) && ESTADOS_TICKET_ACTIVOS.includes(t.estado);
   }).length;
 

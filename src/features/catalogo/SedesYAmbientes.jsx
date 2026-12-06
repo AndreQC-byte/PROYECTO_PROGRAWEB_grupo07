@@ -31,14 +31,15 @@ const SedesYAmbientes = () => {
   const ambientesFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return ambientes.filter((amb) => {
-      const coincideQ =
-        !q ||
-        amb.codigo.toLowerCase().includes(q) ||
-        amb.tipo.toLowerCase().includes(q) ||
-        amb.pabellon.toLowerCase().includes(q);
-      const coincideSede = !filtroSede || amb.sede.toLowerCase().includes(filtroSede.toLowerCase());
+      const codigo = (amb.codigo || '').toLowerCase();
+      const tipo = (amb.tipo || amb.nombre || '').toLowerCase();
+      const pabellon = (amb.pabellon || '').toLowerCase();
+      const sede = (amb.sede || '').toLowerCase();
+
+      const coincideQ = !q || codigo.includes(q) || tipo.includes(q) || pabellon.includes(q);
+      const coincideSede = !filtroSede || sede.includes(filtroSede.toLowerCase());
       const coincidePab = !filtroPabellon || amb.pabellon === filtroPabellon;
-      const coincideTipo = !filtroTipo || amb.tipo.toLowerCase() === filtroTipo.toLowerCase();
+      const coincideTipo = !filtroTipo || tipo === filtroTipo.toLowerCase();
       return coincideQ && coincideSede && coincidePab && coincideTipo;
     });
   }, [ambientes, busqueda, filtroSede, filtroPabellon, filtroTipo]);
