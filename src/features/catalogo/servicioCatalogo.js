@@ -235,9 +235,29 @@ export const crearAmbienteApi = async ({
 export const asignarTecnicoCategoriaApi = async (tecnicoId, categoriaId) => {
   const res = await apiFetch('/catalogo/tecnicos-categorias', {
     method: 'POST',
-    body: JSON.stringify({ tecnicoId, categoriaId }),
+    body: JSON.stringify({ tecnicoId: Number(tecnicoId), categoriaId: Number(categoriaId) }),
   });
   return res?.data;
+};
+
+export const eliminarCategoriaApi = async (id) => {
+  await apiFetch(`/catalogo/categorias/${id}`, { method: 'DELETE' });
+};
+
+export const eliminarSubcategoriaApi = async (id) => {
+  await apiFetch(`/catalogo/subcategorias/${id}`, { method: 'DELETE' });
+};
+
+export const actualizarAmbienteApi = async (id, datos) => {
+  const res = await apiFetch(`/catalogo/ambientes/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(datos),
+  });
+  return normalizarAmbiente(res?.data);
+};
+
+export const eliminarAmbienteApi = async (id) => {
+  await apiFetch(`/catalogo/ambientes/${id}`, { method: 'DELETE' });
 };
 
 // Exportar catálogo en formato CSV desde el estado actual

@@ -28,7 +28,7 @@ const ConteoEncuestas = ({ usuarioId, tipo }) => {
 const NavegacionSidebar = () => {
   const { usuario, cerrarSesion } = useAuth();
   const { categorias, ambientes } = useCatalogo();
-  const { tickets, usuariosPorId } = useTickets();
+  const { tickets } = useTickets();
   const navigate = useNavigate();
 
   if (!usuario) return null;
@@ -46,7 +46,6 @@ const NavegacionSidebar = () => {
   ).length;
   const conteoCategoriasActivas = categorias.filter((c) => c.estado === 'Activa').length;
   const conteoAmbientes = ambientes.length;
-  const conteoUsuarios = Object.keys(usuariosPorId || {}).length;
 
   // Contadores calculados desde el estado sincronizado con la API para Técnico
   const ticketsTecnico = tickets.filter((t) => String(t.tecnicoAsignadoId) === String(usuario.id));
@@ -67,11 +66,6 @@ const NavegacionSidebar = () => {
           <nav>
             <div className="seccion-titulo">SUPERVISIÓN</div>
             <ul className="nav-lista">
-              <li>
-                <NavLink to="/supervisor/tablero" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
-                  <span>Tablero</span>
-                </NavLink>
-              </li>
               <li>
                 <NavLink to="/supervisor/cola" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Cola de atención</span>
@@ -104,17 +98,6 @@ const NavegacionSidebar = () => {
               <li>
                 <NavLink to="/supervisor/satisfaccion" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
                   <span>Satisfacción</span>
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/supervisor/carga" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
-                  <span>Carga por técnico</span>
-                </NavLink>
-              </li>
-              <li>
-                <NavLink to="/supervisor/usuarios" className={({ isActive }) => `nav-item-link ${isActive ? 'activo' : ''}`}>
-                  <span>Usuarios</span>
-                  <span className="nav-badge-conteo">{conteoUsuarios}</span>
                 </NavLink>
               </li>
             </ul>

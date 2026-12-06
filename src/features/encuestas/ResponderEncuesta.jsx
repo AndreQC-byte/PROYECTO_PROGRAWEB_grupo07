@@ -10,7 +10,6 @@ import EstadoVacio from './EstadoVacio';
 import SelectorPuntaje from './SelectorPuntaje';
 import {
   ASPECTOS,
-  DIAS_PLAZO,
   detalleTicketEvaluado,
   estadoEncuesta,
   ETIQUETA_PUNTAJE,
@@ -222,7 +221,7 @@ function FormularioEncuesta({ encuesta }) {
           <p className="enc-aviso-info">
             {editando
               ? `Puedes editar tu respuesta hasta el ${formatearFecha(plazoEdicion(encuesta))}.`
-              : `Responde antes del ${formatearFecha(plazoRespuesta(encuesta))}. Puedes editar tu respuesta hasta ${DIAS_PLAZO} días después de enviarla.`}
+              : `Responde antes del ${formatearFecha(plazoRespuesta(encuesta))}. Una vez enviada, podrás editar tu respuesta dentro de las siguientes 48 horas.`}
           </p>
         </div>
       </div>
